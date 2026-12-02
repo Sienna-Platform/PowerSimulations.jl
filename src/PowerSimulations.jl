@@ -126,21 +126,22 @@ import InfrastructureOptimizationModels:
     encode_key_as_string, get_aux_variables_values, get_container_keys, get_duals_values,
     get_enum_value, get_ic_type, get_parameters_values, get_piecewise_curve_per_system_unit,
     get_store_container_type, get_variables_values, get_variable_types,
-    InitialConditionKey, is_time_variant, JuMPFloatArray, JuMPVariableTensor, KiB,
+    InitialConditionKey, is_time_variant, JuMPConstraintArray, JuMPFloatArray,
+    JuMPVariableTensor, KiB,
     lookup_additional_axes, MiB, MILLISECONDS_IN_HOUR, ObjectiveFunctionParameter,
     read_json, start_up_cost, TimeSeriesParameter, to_dataframe, UNSET_HORIZON,
     UNSET_INI_TIME, UNSET_INTERVAL, UNSET_RESOLUTION, unwrap_for_param
 import InfrastructureOptimizationModels:
     add_to_objective_variant_expression!, assign_maybe_broadcast!, fix_maybe_broadcast!
 import InfrastructureOptimizationModels:
-    _deserialize_key, _get_parameter_field, _process_timestamps, _should_export,
+    _deserialize_key, _process_timestamps, _should_export,
     _validate_keys, encode_keys_as_strings, get_current_time, get_forecast_horizon,
     get_model_base_power, get_problem_type, IGNORABLE_FILES,
     MISSING_INITIAL_CONDITIONS_TIME_COUNT, RUN_SIMULATION_TIMER, should_export_aux_variable,
     should_export_dual, should_export_expression, should_export_parameter,
     should_export_variable, check_file_integrity
 import PowerOperationsModels:
-    DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
+    _get_parameter_field, DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
     get_output_offer_curves, MultiStartVariable, requires_reconciliation,
     BUILD_PROBLEMS_TIMER
 

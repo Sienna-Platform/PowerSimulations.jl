@@ -545,7 +545,7 @@ for decremental in (false, true)
 end
 
 @testset "MarketBidCost block-width update is independent of device base power" begin
-    # `add_pwl_constraint_delta!` (IOM) builds each block-width constraint in system
+    # `add_pwl_cost_step!` (IOM) builds each block-width constraint in system
     # per-unit; `_update_pwl_width_constraint!` (PSI `update_cost_parameters.jl`) must set
     # its RHS the same way between solves. The underlying conversion (`NaturalUnit` ->
     # `SystemBaseUnit`) is defined to depend only on system base power, never on device
@@ -833,6 +833,62 @@ for decremental in (false, true)
             for k in (n_segments + 1):n_blocks
                 @test JuMP.coefficient(objective, blocks[(comp_name, k, t)]) == 0.0
             end
+        end
+    end
+end
+
+for decremental in (false, true)
+    if decremental
+        adj = "decremental"
+        comp_type = InterruptiblePowerLoad
+        comp_name = "Bus1_interruptible"
+        formulation = PowerLoadInterruption
+        block_type = PiecewiseLinearBlockDecrementalOffer
+        getter = get_decremental_offer_curves
+        build_func = build_sys_decr2
+        objective_sign = -1.0
+    else
+        adj = "incremental"
+        comp_type = ThermalStandard
+        comp_name = "Test Unit1"
+        formulation = ThermalBasicUnitCommitment
+        block_type = PiecewiseLinearBlockIncrementalOffer
+        getter = get_incremental_offer_curves
+        build_func = build_sys_incr
+        objective_sign = 1.0
+    end
+    @testset "MarketBidCost $(adj) slope update writes the signed objective coefficient" begin
+        sys = build_func(false, false, true)
+        component = get_component(comp_type, sys, comp_name)
+        offer_curve = getter(get_operation_cost(component))
+        ts_key = IS.get_time_series_key(get_value_curve(offer_curve))
+        forecast = IS.get_time_series(component, ts_key)
+        horizon_count = IS.get_horizon_count(forecast)
+        first_window = IS.get_time_series_values(
+            component, ts_key; start_time = TIME1, len = horizon_count)
+        second_window = IS.get_time_series_values(component, ts_key;
+            start_time = TIME1 + IS.get_interval(forecast), len = horizon_count)
+        @test get_y_coords(first(first_window)) != get_y_coords(first(second_window))
+
+        model, _ = run_generic_mbc_sim(sys;
+            device_to_formulation = FormulationDict(comp_type => formulation))
+        container = PSI.get_optimization_container(model)
+        blocks = PSI.get_variable(container, block_type, comp_type)
+        objective = JuMP.objective_function(PSI.get_jump_model(container))
+        dt = Dates.value(Dates.Millisecond(PSI.get_resolution(container))) / 3.6e6
+        for t in 1:horizon_count
+            converted = PSI.get_piecewise_curve_per_system_unit(
+                second_window[t],
+                IS.get_power_units(offer_curve),
+                get_base_power(sys),
+                get_base_power(component),
+            )
+            slopes = get_y_coords(converted)
+            updated = [
+                JuMP.coefficient(objective, blocks[(comp_name, k, t)]) for
+                k in eachindex(slopes)
+            ]
+            @test isapprox(updated, objective_sign * dt .* slopes; atol = 1e-9)
         end
     end
 end

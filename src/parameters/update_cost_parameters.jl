@@ -138,17 +138,10 @@ function _pad_to_blocks(value::PSY.PiecewiseStepData, n_blocks::Int)
     )
 end
 
-_linear_block_width_constraint(::Type{IncrementalPiecewiseLinearBreakpointParameter}) =
-    PiecewiseLinearBlockIncrementalWidthConstraint
-_linear_block_width_constraint(::Type{DecrementalPiecewiseLinearBreakpointParameter}) =
-    PiecewiseLinearBlockDecrementalWidthConstraint
-
 """
-Set each per-block width constraint's RHS from updated breakpoints. Mirrors
-`_update_pwl_cost_expression` below (the slope-side counterpart): both read a converted
-`PSY.PiecewiseStepData` and walk its segments, but this one calls `JuMP.set_normalized_rhs`
-on the stored width `ConstraintRef`s (IOM `objective_function_pwl_delta.jl`) rather than
-rebuilding an objective expression.
+Set the RHS of each block width row from the updated breakpoints. The offer direction of the
+parameter gives the row container and the keys through the IOM sense interface, as in the
+build step `add_pwl_cost_step!`.
 """
 function _update_pwl_width_constraint!(
     ::P,
@@ -158,11 +151,25 @@ function _update_pwl_width_constraint!(
     time_period::Int,
     cost_data::PSY.PiecewiseStepData,
 ) where {P <: AbstractPiecewiseLinearBreakpointParameter, T <: PSY.Component}
-    width_container = get_constraint(container, _linear_block_width_constraint(P), T)
-    breakpoints = PSY.get_x_coords(cost_data)
+    sense = get_offer_direction(P)
+    width_container = get_constraint(
+        container, get_block_width_constraint(get_block_constraint(sense)), T)
+    _set_pwl_width_rhs!(
+        width_container, sense, component_name, time_period, PSY.get_x_coords(cost_data))
+    return
+end
+
+# Function barrier: the width row container comes from a container lookup.
+function _set_pwl_width_rhs!(
+    width_container::SparseAxisArray{JuMP.ConstraintRef},
+    sense::IOM.AbstractPiecewiseLinearCostSense,
+    component_name::String,
+    time_period::Int,
+    breakpoints::Vector{Float64},
+)
     for ix in 1:(length(breakpoints) - 1)
         JuMP.set_normalized_rhs(
-            width_container[(component_name, ix, time_period)],
+            width_container[get_pwl_block_key(sense, component_name, ix, time_period)],
             breakpoints[ix + 1] - breakpoints[ix],
         )
     end
@@ -202,22 +209,17 @@ function _converted_piecewise_data(
     )
 end
 
-_linear_block_offer_constraint(::Type{IncrementalPiecewiseLinearBreakpointParameter}) =
-    PiecewiseLinearBlockIncrementalOfferConstraint
-_linear_block_offer_constraint(::Type{DecrementalPiecewiseLinearBreakpointParameter}) =
-    PiecewiseLinearBlockDecrementalOfferConstraint
-
 _update_pwl_offsets!(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
 
 """
-Move the block-offer rows' offsets to the new first breakpoints. IOM's `update_pwl_offset!`
-shares the build's offset logic, so the update matches `add_pwl_constraint_delta!`.
+Move the offsets of the link rows to the new first breakpoints. IOM's `update_pwl_offset!`
+shares the offset logic of the build step `add_pwl_cost_step!`.
 """
 function _update_pwl_offsets!(
     ::P,
     container::OptimizationContainer,
     component::T,
-    raw_values,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
     power_units::IS.AbstractUnitSystem,
     ::Type{D},
 ) where {
@@ -225,20 +227,24 @@ function _update_pwl_offsets!(
     T <: PSY.Component,
     D <: AbstractDeviceFormulation,
 }
+    sense = get_offer_direction(P)
     component_name = PSY.get_name(component)
-    rows = get_constraint(container, _linear_block_offer_constraint(P), T)
-    U = _linked_power_variable(container, rows[component_name, 1], T, component_name, 1)
-    _update_pwl_offset_rows!(container, rows, component, raw_values, power_units, U, D)
+    rows = get_constraint(container, get_block_constraint(sense), T)
+    first_row = rows[get_pwl_link_key(sense, component_name, 1)...]
+    U = _linked_power_variable(container, first_row, T, component_name, 1)
+    _update_pwl_offset_rows!(
+        sense, container, rows, component, raw_values, power_units, U, D)
     return
 end
 
 # Function barrier: `U` comes from a runtime search of the container, so the per-step loop
 # is specialized here on the concrete variable type.
 function _update_pwl_offset_rows!(
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
-    rows,
+    rows::JuMPConstraintArray,
     component::PSY.Component,
-    raw_values,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
     power_units::IS.AbstractUnitSystem,
     ::Type{U},
     ::Type{D},
@@ -248,7 +254,7 @@ function _update_pwl_offset_rows!(
         converted = _converted_piecewise_data(container, value, component, power_units)
         IOM.update_pwl_offset!(
             container,
-            rows[component_name, t],
+            rows[get_pwl_link_key(sense, component_name, t)...],
             component,
             U,
             D,
@@ -520,72 +526,54 @@ function _update_fuel_cost_values!(raw_values, parameter_array, name)
     return
 end
 
-_linear_block_param(::Type{IncrementalPiecewiseLinearSlopeParameter}) =
-    PiecewiseLinearBlockIncrementalOffer
-_linear_block_param(::Type{DecrementalPiecewiseLinearSlopeParameter}) =
-    PiecewiseLinearBlockDecrementalOffer
-
-function _update_pwl_cost_expression(
+# Mirror of the objective lines of the build step `add_pwl_cost_step!`: the offer direction
+# gives the block variables, their keys and the sign, and the IOM hook writes the term.
+function update_variable_cost!(
     ::P,
     container::OptimizationContainer,
-    ::Type{T},
-    component_name::String,
-    time_period::Int,
-    cost_data::PSY.PiecewiseStepData,
-) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    pwl_var_container = get_variable(container, _linear_block_param(P), T)
-    resolution = get_resolution(container)
-    dt = Dates.value(resolution) / MILLISECONDS_IN_HOUR
-    gen_cost = JuMP.AffExpr(0.0)
-    slopes = PSY.get_y_coords(cost_data)
-    for i in 1:length(cost_data)
-        JuMP.add_to_expression!(
-            gen_cost,
-            slopes[i] * dt,
-            pwl_var_container[(component_name, i, time_period)],
-        )
-    end
-    return gen_cost
-end
-
-get_update_multiplier(::IncrementalPiecewiseLinearSlopeParameter) = 1.0
-get_update_multiplier(::DecrementalPiecewiseLinearSlopeParameter) = -1.0
-
-# Special case for PiecewiseStepData
-function update_variable_cost!(
-    slope_param::AbstractPiecewiseLinearSlopeParameter,
-    container::OptimizationContainer,
     function_data::PSY.PiecewiseStepData,
-    parameter_multiplier::JuMPFloatArray,
+    ::JuMPFloatArray,
     ::CostFunctionAttributes,
     component::T,
     time_period::Int,
     power_units::IS.AbstractUnitSystem,
-) where {T <: PSY.Component}
+) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
+    sense = get_offer_direction(P)
     component_name = PSY.get_name(component)
-    # TODO handle per-tranche multiplier if necessary
-    mult_ = 1.0 # parameter_multiplier[component_name, time_period, 1]
-    mult2 = get_update_multiplier(slope_param)
-    converted_data = get_piecewise_curve_per_system_unit(
-        function_data,
-        power_units,
-        get_model_base_power(container),
-        PSY.get_base_power(component),
+    converted_data =
+        _converted_piecewise_data(container, function_data, component, power_units)
+    slopes = PSY.get_y_coords(converted_data)
+    blocks = get_variable(container, get_block_variable(sense), T)
+    pwl_vars =
+        _pwl_block_variables(blocks, sense, component_name, time_period, length(slopes))
+    dt = Dates.value(get_resolution(container)) / MILLISECONDS_IN_HOUR
+    cost_expr =
+        get_pwl_cost_expression_delta(pwl_vars, slopes, get_objective_sign(sense) * dt)
+    add_pwl_term_to_objective!(
+        sense,
+        container,
+        T,
+        component_name,
+        time_period,
+        cost_expr,
+        true,
     )
-    gen_cost =
-        _update_pwl_cost_expression(
-            slope_param,
-            container,
-            T,
-            component_name,
-            time_period,
-            converted_data,
-        )
-    signed_cost = mult2 * mult_ * gen_cost
-    add_to_objective_variant_expression!(container, signed_cost)
-    IOM.add_variant_cost_to_expression!(
-        container, ProductionCostExpression, signed_cost, T, component_name, time_period)
     return
+end
+
+# Function barrier: the block variable container comes from a container lookup.
+function _pwl_block_variables(
+    blocks::SparseAxisArray{JuMP.VariableRef},
+    sense::IOM.AbstractPiecewiseLinearCostSense,
+    component_name::String,
+    time_period::Int,
+    n_blocks::Int,
+)
+    pwl_vars = Vector{JuMP.VariableRef}(undef, n_blocks)
+    for k in 1:n_blocks
+        pwl_vars[k] = blocks[get_pwl_block_key(sense, component_name, k, time_period)]
+    end
+    return pwl_vars
 end
 
 """

@@ -38,7 +38,7 @@
 
     container = PSI.get_optimization_container(model)
     function breakpoints_of(::Type{R}, name) where {R}
-        param = IOM._breakpoint_param(
+        param = IOM.get_breakpoint_parameter(
             POM._reserve_offer_direction(PSY.get_component(R, sys, name)))
         return IOM.get_parameter_array(container, IOM.ParameterKey(param, R))
     end
