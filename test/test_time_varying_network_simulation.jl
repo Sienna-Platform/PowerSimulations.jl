@@ -682,3 +682,59 @@ end
         @test all(h -> all(>(0.5), on[h:min(h + 7, length(on))]), starts)
     end
 end
+
+#################################################################################
+# Islanding summary of a model rebuilt for its first window
+#################################################################################
+
+const _ISLANDING_SUMMARY = "Contingencies that isolate in-service injectors"
+
+# A windowed system with line "1" out at hours 6-9 and a contingency on lines "4" and "5",
+# which together isolate bus 3 and its injectors from the reference bus.
+function _islanding_contingency_system()
+    sys = _windowed_dispatch_system()
+    timestamps = collect(_TVN_T0:Hour(1):(_TVN_T0 + Hour(47)))
+    _add_planned_outage!(sys, get_component(Line, sys, "1"), timestamps, _TVN_OUT)
+    outage = PSY.FixedForcedOutage(;
+        outage_status = 1.0,
+        monitored_components = collect(get_components(Line, sys)),
+    )
+    for name in _ISLAND_LINES
+        add_supplemental_attribute!(sys, get_component(Line, sys, name), outage)
+    end
+    PSY.transform_single_time_series!(sys, _TVN_HORIZON, _TVN_INTERVAL)
+    return sys
+end
+
+function _security_constrained_template()
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    set_device_model!(template, Line, SecurityConstrainedStaticBranch)
+    return template
+end
+
+@testset "A model rebuilt for the first window logs the islanding summary once" begin
+    models = SimulationModels(;
+        decision_models = [
+            DecisionModel(
+                _security_constrained_template(),
+                _islanding_contingency_system();
+                name = name,
+                optimizer = HiGHS_optimizer,
+            ) for name in ("UC", "ED")
+        ],
+    )
+    sim = Simulation(;
+        name = "islanding_summary",
+        steps = 1,
+        models,
+        sequence = SimulationSequence(; models),
+        simulation_folder = mktempdir(; cleanup = true),
+    )
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim; enable_progress_bar = false) ==
+          PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    logfile = joinpath(PSI.get_simulation_dir(sim), "logs", PSI.SIMULATION_LOG_FILENAME)
+    log = read(logfile, String)
+    # One summary for each model's window 1, none repeated by the rebuild.
+    @test count(_ISLANDING_SUMMARY, log) == 2
+end
