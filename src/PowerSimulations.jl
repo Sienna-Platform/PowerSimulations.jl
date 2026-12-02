@@ -143,7 +143,7 @@ import InfrastructureOptimizationModels:
 import PowerOperationsModels:
     _get_parameter_field, DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
     get_output_offer_curves, MultiStartVariable, requires_reconciliation,
-    BUILD_PROBLEMS_TIMER
+    BUILD_PROBLEMS_TIMER, get_pwl_anchor_points, get_pwl_offset_multipliers
 
 import TimerOutputs
 import ProgressMeter

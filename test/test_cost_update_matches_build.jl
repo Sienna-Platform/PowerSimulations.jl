@@ -1,5 +1,5 @@
 # An in-place cost update must leave the model as a fresh build at the same time would:
-# same objective coefficients and same cost expressions.
+# same objective coefficients, same cost expressions and same block-offer link rows.
 
 const _COST_EXPRESSIONS = (
     ProductionCostExpression,
@@ -9,6 +9,12 @@ const _COST_EXPRESSIONS = (
     FixedCostExpression,
 )
 
+# The link rows hold the offset of the first breakpoint.
+const _PWL_LINK_ROWS = (
+    PiecewiseLinearBlockIncrementalOfferConstraint,
+    PiecewiseLinearBlockDecrementalOfferConstraint,
+)
+
 _named_terms(expr::JuMP.GenericQuadExpr) = _named_terms(expr.aff)
 function _named_terms(expr::JuMP.GenericAffExpr)
     terms = Dict{String, Float64}(
@@ -16,6 +22,12 @@ function _named_terms(expr::JuMP.GenericAffExpr)
     if !iszero(JuMP.constant(expr))
         terms["(constant)"] = JuMP.constant(expr)
     end
+    return terms
+end
+
+function _row_terms(row::JuMP.ConstraintRef)
+    terms = _named_terms(JuMP.jump_function(JuMP.constraint_object(row)))
+    terms["(rhs)"] = JuMP.normalized_rhs(row)
     return terms
 end
 
@@ -48,6 +60,21 @@ function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T
                 _term_mismatches(
                     _named_terms(e_up[name, t]), _named_terms(e_fr[name, t]),
                     "$(E)[$(name), $(t)]"),
+            )
+        end
+    end
+    for C in _PWL_LINK_ROWS
+        PSI.has_container_key(c_fr, C, T) || continue
+        r_up = PSI.get_constraint(c_up, C, T)
+        r_fr = PSI.get_constraint(c_fr, C, T)
+        for name in axes(r_fr, 1), t in axes(r_fr, 2)
+            # Only a device with an offer curve has a row.
+            isassigned(r_fr, name, t) || continue
+            append!(
+                out,
+                _term_mismatches(
+                    _row_terms(r_up[name, t]), _row_terms(r_fr[name, t]),
+                    "$(C)[$(name), $(t)]"),
             )
         end
     end
@@ -145,6 +172,15 @@ end
             update_vs_fresh_build(
                 _mbc_model, build_sys_decr2(true, true, true), InterruptiblePowerLoad),
         )
+    end
+
+    # A must-run unit is not in the `OnVariable` axis, so the right-hand side of its link
+    # row holds the offset. Without `do_override_min_x` the first breakpoint moves.
+    @testset "Must-run unit with a first breakpoint that moves" begin
+        sys = build_sys_incr(false, true, false; do_override_min_x = false)
+        PSY.set_commitment_mode!(
+            get_component(SEL_INCR, sys), PSY.CommitmentModes.MUST_RUN)
+        @test isempty(update_vs_fresh_build(_mbc_model, sys, ThermalStandard))
     end
 
     @testset "Time-series reserve demand curves" begin

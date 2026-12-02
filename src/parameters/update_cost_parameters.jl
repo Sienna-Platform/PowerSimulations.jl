@@ -212,8 +212,9 @@ end
 _update_pwl_offsets!(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
 
 """
-Move the offsets of the link rows to the new first breakpoints. IOM's `update_pwl_offset!`
-shares the offset logic of the build step `add_pwl_cost_step!`.
+Move the offsets of the link rows to the new first breakpoints. POM gives the anchor points
+and the offset multipliers that the build used. `IOM.update_pwl_offset!` has the offset
+math of the build in `IOM.add_pwl_cost_term_data!`.
 """
 function _update_pwl_offsets!(
     ::P,
@@ -233,12 +234,20 @@ function _update_pwl_offsets!(
     first_row = rows[get_pwl_link_key(sense, component_name, 1)...]
     U = _linked_power_variable(container, first_row, T, component_name, 1)
     _update_pwl_offset_rows!(
-        sense, container, rows, component, raw_values, power_units, U, D)
+        sense,
+        container,
+        rows,
+        component,
+        raw_values,
+        power_units,
+        get_pwl_anchor_points(container, component, U),
+        get_pwl_offset_multipliers(container, T, U, D, component_name),
+    )
     return
 end
 
-# Function barrier: `U` comes from a runtime search of the container, so the per-step loop
-# is specialized here on the concrete variable type.
+# Function barrier: `U` comes from a runtime search of the container, so the element type
+# of the multipliers is known only here.
 function _update_pwl_offset_rows!(
     sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
@@ -246,20 +255,17 @@ function _update_pwl_offset_rows!(
     component::PSY.Component,
     raw_values::AbstractVector{PSY.PiecewiseStepData},
     power_units::IS.AbstractUnitSystem,
-    ::Type{U},
-    ::Type{D},
-) where {U <: VariableType, D <: AbstractDeviceFormulation}
+    anchor_points::Vector{Float64},
+    offset_multipliers::Vector{M},
+) where {M <: JuMPOrFloat}
     component_name = PSY.get_name(component)
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         converted = _converted_piecewise_data(container, value, component, power_units)
         IOM.update_pwl_offset!(
-            container,
             rows[get_pwl_link_key(sense, component_name, t)...],
-            component,
-            U,
-            D,
-            t,
             first(PSY.get_x_coords(converted)),
+            anchor_points[t],
+            offset_multipliers[t],
         )
     end
     return
