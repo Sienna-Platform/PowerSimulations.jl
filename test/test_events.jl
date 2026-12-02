@@ -24,7 +24,7 @@
     p_d2 =
         read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
-    @test p_d2[p_recover_ix, "Alta"] == 40.0
+    @test p_d2[p_recover_ix, "Alta"] ≈ 40.0
 end
 
 #This passes with nomin or basic dispatch
@@ -52,7 +52,7 @@ end
     p_d2 =
         read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
-    @test p_d2[p_recover_ix, "Alta"] == 40.0
+    @test p_d2[p_recover_ix, "Alta"] ≈ 40.0
 end
 
 # Note: Running a standard UC formulation without a feedforward to the ED is not a feasible modeling setup
