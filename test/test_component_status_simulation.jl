@@ -98,7 +98,8 @@ end
     n = Dates.Millisecond(PSY.get_forecast_horizon(sys)) ÷ Dates.Millisecond(resolution)
     max_mw = get_max_active_power(unit, u"MW")
     minimum_series = DataStructures.SortedDict(
-        t => fill(ifelse(k == 1, 0.1, 0.3) * max_mw, n) for (k, t) in enumerate(initial_times)
+        t => fill(ifelse(k == 1, 0.1, 0.3) * max_mw, n) for
+        (k, t) in enumerate(initial_times)
     )
     add_time_series!(
         sys,
@@ -113,7 +114,8 @@ end
     # Out from step 13 of window 1 through step 4 of window 2.
     is_out(k, i) = (k == 1 && i >= 13) || (k == 2 && i <= 4)
     outage_series = DataStructures.SortedDict(
-        t => [ifelse(is_out(k, i), 0.0, 1.0) for i in 1:n] for (k, t) in enumerate(initial_times)
+        t => [ifelse(is_out(k, i), 0.0, 1.0) for i in 1:n] for
+        (k, t) in enumerate(initial_times)
     )
     add_time_series!(
         sys,
