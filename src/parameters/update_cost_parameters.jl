@@ -25,6 +25,7 @@ function _update_parameter_values!(
         )
     system = get_system(model)
     ts_type = get_deterministic_time_series_type(system)
+    power_variable = _priced_power_variable(T(), container, V, parameter_array)
     # The build made rows only for components with the series; availability can change since.
     for name in axes(parameter_array, 1)
         component = PSY.get_component(V, system, name)
@@ -47,6 +48,7 @@ function _update_parameter_values!(
             initial_forecast_time,
             horizon,
             ts_type,
+            power_variable,
         )
     end
     return
@@ -218,29 +220,64 @@ function _update_pwl_offsets!(
     ::P,
     container::OptimizationContainer,
     component::T,
+    ::Type{U},
     raw_values::AbstractVector{PSY.PiecewiseStepData},
     power_units::IS.AbstractUnitSystem,
     ::Type{D},
 ) where {
     P <: AbstractPiecewiseLinearBreakpointParameter,
     T <: PSY.Component,
+    U <: VariableType,
     D <: AbstractDeviceFormulation,
 }
     sense = get_offer_direction(P)
-    component_name = PSY.get_name(component)
     rows = get_constraint(container, get_block_constraint(sense), T)
-    first_row = rows[get_pwl_link_key(sense, component_name, 1)...]
-    U = _linked_power_variable(container, first_row, T, component_name, 1)
     _update_pwl_offset_rows!(
         sense,
         container,
         rows,
         component,
+        U,
+        D,
         raw_values,
         power_units,
         get_pwl_anchor_points(container, component, U),
         get_pwl_offset_multipliers(container, component, U, D),
     )
+    return
+end
+
+_expected_curvature(::POM.IncrementalOffer) = "convex"
+_expected_curvature(::POM.DecrementalOffer) = "concave"
+
+# The build checks only the first window. Each new window gets the same checks here.
+function _validate_pwl_window_step(
+    sense::IOM.AbstractPiecewiseLinearCostSense,
+    component::T,
+    ::Type{U},
+    ::Type{D},
+    converted::PSY.PiecewiseStepData,
+    anchor_point::Float64,
+    t::Int,
+) where {T <: PSY.Component, U <: VariableType, D <: AbstractDeviceFormulation}
+    breakpoints = PSY.get_x_coords(converted)
+    IOM.has_pwl_offset(T, U, D) ||
+        IOM.validate_pwl_breakpoints_data(breakpoints, anchor_point) ||
+        throw(
+            ArgumentError(
+                "The cost curve of $(summary(component)) with $(nameof(D)) starts at " *
+                "$(first(breakpoints)). It must start at $(anchor_point) " *
+                "(system base per unit, time step $t).",
+            ),
+        )
+    IOM.validate_pwl_cost_data(sense, converted) ||
+        throw(
+            ArgumentError(
+                "$(uppercasefirst(string(sense))) cost curve for " *
+                "$(nameof(T)) $(PSY.get_name(component)) is " *
+                "non-$(_expected_curvature(sense)) at time step $t",
+            ),
+        )
     return
 end
 
@@ -251,14 +288,17 @@ function _update_pwl_offset_rows!(
     container::OptimizationContainer,
     rows::JuMPConstraintArray,
     component::PSY.Component,
+    ::Type{U},
+    ::Type{D},
     raw_values::AbstractVector{PSY.PiecewiseStepData},
     power_units::IS.AbstractUnitSystem,
     anchor_points::Vector{Float64},
     offset_multipliers::Vector{M},
-) where {M <: JuMPOrFloat}
+) where {U <: VariableType, D <: AbstractDeviceFormulation, M <: JuMPOrFloat}
     component_name = PSY.get_name(component)
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         converted = _converted_piecewise_data(container, value, component, power_units)
+        _validate_pwl_window_step(sense, component, U, D, converted, anchor_points[t], t)
         IOM.update_pwl_offset!(
             rows[get_pwl_link_key(sense, component_name, t)...],
             first(PSY.get_x_coords(converted)),
@@ -267,6 +307,30 @@ function _update_pwl_offset_rows!(
         )
     end
     return
+end
+
+# The priced variable is the same for each component of `T`, so one row gives it for all.
+# Only an in-place breakpoint update moves link rows; the other updates do not read it.
+_priced_power_variable(
+    ::ObjectiveFunctionParameter,
+    ::OptimizationContainer,
+    ::Type,
+    ::DenseAxisArray,
+) = VariableType
+
+# The parameter array holds only the components with a link row for this sense.
+function _priced_power_variable(
+    ::P,
+    container::OptimizationContainer,
+    ::Type{T},
+    parameter_array::DenseAxisArray,
+) where {P <: AbstractPiecewiseLinearBreakpointParameter, T <: PSY.Component}
+    _edits_in_place(container) || return VariableType
+    sense = get_offer_direction(P)
+    rows = get_constraint(container, get_block_constraint(sense), T)
+    component_name = first(axes(parameter_array, 1))
+    first_row = rows[get_pwl_link_key(sense, component_name, 1)...]
+    return _linked_power_variable(container, first_row, T, component_name, 1)
 end
 
 # The attributes name only the block variables: find the `T` variable with coefficient one.
@@ -325,6 +389,7 @@ function handle_variable_cost_parameter(
     initial_forecast_time,
     horizon,
     ts_type,
+    power_variable,
 ) where {
     T <: Union{StartupCostParameter, ShutdownCostParameter, AbstractCostAtMinParameter},
 }
@@ -372,6 +437,7 @@ function handle_variable_cost_parameter(
     initial_forecast_time,
     horizon,
     ts_type,
+    power_variable,
 ) where {T <: _AnyPiecewiseLinearParameter}
     offer_curve = _get_parameter_field(T, op_cost)
     is_time_variant(offer_curve) || return
@@ -399,7 +465,15 @@ function handle_variable_cost_parameter(
         power_units,
     )
     _edits_in_place(container) || return
-    _update_pwl_offsets!(param, container, component, raw_values, power_units, formulation)
+    _update_pwl_offsets!(
+        param,
+        container,
+        component,
+        power_variable,
+        raw_values,
+        power_units,
+        formulation,
+    )
     return
 end
 
@@ -440,6 +514,33 @@ function handle_variable_cost_parameter(
         name,
         power_units,
     )
+    _edits_in_place(container) || return
+    _validate_reserve_curve_starts(param, container, component, raw_values, power_units)
+    return
+end
+
+_validate_reserve_curve_starts(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
+
+# The build checks only the first window. A demand curve has no offset, so it starts at 0.
+function _validate_reserve_curve_starts(
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    container::OptimizationContainer,
+    component::PSY.AbstractReserve,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
+    power_units::IS.AbstractUnitSystem,
+)
+    for (t, value) in enumerate(raw_values)
+        converted = _converted_piecewise_data(container, value, component, power_units)
+        breakpoints = PSY.get_x_coords(converted)
+        IOM.validate_pwl_breakpoints_data(breakpoints, 0.0) ||
+            throw(
+                ArgumentError(
+                    "The cost curve of $(summary(component)) starts at " *
+                    "$(first(breakpoints)). It must start at 0.0 " *
+                    "(system base per unit, time step $t).",
+                ),
+            )
+    end
     return
 end
 
@@ -498,6 +599,7 @@ function handle_variable_cost_parameter(
     initial_forecast_time,
     horizon,
     ts_type,
+    power_variable,
 )
     fuel_curve = PSY.get_variable_operation_cost(op_cost)
     _has_time_variant_fuel_cost(fuel_curve) || return

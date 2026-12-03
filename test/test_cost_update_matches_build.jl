@@ -138,6 +138,18 @@ end
         @test isempty(update_vs_fresh_build(_mbc_model, sys, ThermalStandard))
     end
 
+    # The first unit on the variable axis has no time-series offer and so no link row.
+    @testset "Time-series offer on a unit that is not first on the axis" begin
+        sys = load_and_fix_system(PSITestSystems, "c_sys5_ed")
+        unit = get_component(ThermalStandard, sys, "Alta")
+        add_mbc!(sys, make_selector(ThermalStandard, "Alta"))
+        set_operation_cost!(
+            unit,
+            to_market_bid_ts_cost(sys, unit, get_operation_cost(unit)),
+        )
+        @test isempty(update_vs_fresh_build(_mbc_model, sys, ThermalStandard))
+    end
+
     @testset "Time-series startup and shutdown" begin
         sys = load_and_fix_system(PSITestSystems, "c_fixed_market_bid_cost")
         tweak_for_startup_shutdown!(sys)
@@ -203,4 +215,98 @@ end
         sys, _, _, _ = fuel_cost_time_series_system()
         @test isempty(update_vs_fresh_build(_uc_model, sys, ThermalStandard))
     end
+end
+
+# Park City offers `first_curve` in the first window and `later_curve` in the later windows.
+function _two_window_offer_system(first_curve, later_curve)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    unit = get_component(ThermalStandard, sys, "Park City")
+    add_mbc!(sys, make_selector(ThermalStandard, "Park City"))
+    horizon_count = IS.get_horizon_count(
+        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
+    for (w, initial_time) in enumerate(initial_times)
+        curve = if w == 1
+            first_curve
+        else
+            later_curve
+        end
+        data[initial_time] = fill(curve, horizon_count)
+    end
+    ts = Deterministic(;
+        name = "two_window_offer",
+        data = data,
+        resolution = first(PSY.get_time_series_resolutions(sys)),
+        interval = PSY.get_forecast_interval(sys),
+    )
+    key = add_time_series!(sys, unit, ts)
+    set_operation_cost!(
+        unit,
+        to_market_bid_ts_cost(sys, unit, get_operation_cost(unit);
+            new_incremental_offer_curves = make_market_bid_ts_curve(
+                key, nothing, IS.NaturalUnit())),
+    )
+    return sys
+end
+
+function _no_min_model(sys)
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    IOM.advance_execution_count!(model)
+    return model
+end
+
+@testset "In-place offer update checks each new window as the build does" begin
+    convex_from_zero = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    from_30 = PiecewiseStepData([30.0, 120.0, 170.0], [10.0, 20.0])
+    non_convex = PiecewiseStepData([0.0, 120.0, 170.0], [20.0, 10.0])
+    model = _no_min_model(_two_window_offer_system(convex_from_zero, from_30))
+    @test_throws "starts at 0.3. It must start at 0.0 (system base per unit, time step 1)." PSI.update_parameters!(
+        model, PSI.SimulationState())
+    model = _no_min_model(_two_window_offer_system(convex_from_zero, non_convex))
+    @test_throws "is non-convex at time step 1" PSI.update_parameters!(
+        model, PSI.SimulationState())
+end
+
+@testset "In-place demand curve update checks that each new window starts at 0" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
+    ordc = OnlineReserve{ReserveUp}(;
+        name = "ORDC_TS", available = true, time_frame = PSY.get_time_frame(static_ordc))
+    add_service!(sys, ordc, get_components(ThermalStandard, sys))
+    horizon_count = IS.get_horizon_count(
+        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
+    for (w, initial_time) in enumerate(initial_times)
+        start = if w == 1
+            0.0
+        else
+            10.0
+        end
+        data[initial_time] = fill(
+            PiecewiseStepData([start, 20.0, 40.0], [150.0, 27.5]), horizon_count)
+    end
+    ts = Deterministic(;
+        name = "variable_cost",
+        data = data,
+        resolution = first(PSY.get_time_series_resolutions(sys)),
+        interval = PSY.get_forecast_interval(sys),
+    )
+    key = add_time_series!(sys, ordc, ts)
+    PSY.set_variable!(ordc, PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
+    model = DecisionModel(_ordc_template(), sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    IOM.advance_execution_count!(model)
+    @test_throws "starts at 0.1. It must start at 0.0 (system base per unit, time step 1)." PSI.update_parameters!(
+        model, PSI.SimulationState())
 end
