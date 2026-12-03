@@ -133,6 +133,13 @@ function _read_start_vars(::Val{true}, res::IS.Outputs)
     return combined_vars
 end
 
+# The system base power in the power units of an offer curve, computed from the two bases.
+_offer_units_multiplier(::IS.SystemBaseUnit, ::PSY.System, ::PSY.Component) = 1.0
+_offer_units_multiplier(::IS.ComponentBaseUnit, sys::PSY.System, c::PSY.Component) =
+    get_base_power(sys) / get_base_power(c)
+_offer_units_multiplier(::IS.NaturalUnit, sys::PSY.System, ::PSY.Component) =
+    get_base_power(sys)
+
 """
 Sum of elementwise products of `a` and `b`. Used in place of `LinearAlgebra.dot` (not a
 test dependency): the non-multistart case multiplies two `Float64`s; the multistart case
@@ -676,9 +683,7 @@ end
             unit1, ts_key; start_time = step_time, len = horizon_count)
         converted = PSI.get_piecewise_curve_per_system_unit(
             curves[t],
-            IS.get_power_units(offer_curve),
-            get_base_power(sys),
-            get_base_power(unit1),
+            _offer_units_multiplier(IS.get_power_units(offer_curve), sys, unit1),
         )
         return first(get_x_coords(converted))
     end
@@ -763,9 +768,7 @@ end
             get_x_coords(
                 PSI.get_piecewise_curve_per_system_unit(
                     curves[t],
-                    IS.get_power_units(offer_curve),
-                    get_base_power(sys),
-                    get_base_power(unit1),
+                    _offer_units_multiplier(IS.get_power_units(offer_curve), sys, unit1),
                 ),
             ),
         )
@@ -822,9 +825,7 @@ for decremental in (false, true)
         for t in 1:horizon_count
             converted = PSI.get_piecewise_curve_per_system_unit(
                 second_window[t],
-                IS.get_power_units(offer_curve),
-                get_base_power(sys),
-                get_base_power(component),
+                _offer_units_multiplier(IS.get_power_units(offer_curve), sys, component),
             )
             n_segments = length(get_y_coords(converted))
             expected = vcat(diff(get_x_coords(converted)), zeros(n_blocks - n_segments))
@@ -879,9 +880,7 @@ for decremental in (false, true)
         for t in 1:horizon_count
             converted = PSI.get_piecewise_curve_per_system_unit(
                 second_window[t],
-                IS.get_power_units(offer_curve),
-                get_base_power(sys),
-                get_base_power(component),
+                _offer_units_multiplier(IS.get_power_units(offer_curve), sys, component),
             )
             slopes = get_y_coords(converted)
             updated = [

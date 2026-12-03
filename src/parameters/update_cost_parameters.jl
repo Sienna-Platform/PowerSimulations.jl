@@ -203,9 +203,7 @@ function _converted_piecewise_data(
 )
     return get_piecewise_curve_per_system_unit(
         function_data,
-        power_units,
-        get_model_base_power(container),
-        PSY.get_base_power(component),
+        POM.units_scaling_multiplier(container, component, power_units),
     )
 end
 
@@ -214,7 +212,7 @@ _update_pwl_offsets!(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
 """
 Move the offsets of the link rows to the new first breakpoints. POM gives the anchor points
 and the offset multipliers that the build used. `IOM.update_pwl_offset!` has the offset
-math of the build in `IOM.add_pwl_cost_term_data!`.
+math of the build in `IOM.add_pwl_cost_term!`.
 """
 function _update_pwl_offsets!(
     ::P,
@@ -241,7 +239,7 @@ function _update_pwl_offsets!(
         raw_values,
         power_units,
         get_pwl_anchor_points(container, component, U),
-        get_pwl_offset_multipliers(container, T, U, D, component_name),
+        get_pwl_offset_multipliers(container, component, U, D),
     )
     return
 end
