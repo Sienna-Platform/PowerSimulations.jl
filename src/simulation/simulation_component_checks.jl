@@ -345,8 +345,8 @@ end
 
 _check_initial_power_source(::Simulation, _, ::InitialConditionKey, _) = nothing
 
-# The initial power of a unit that is not must-run is taken with its status, read from the
-# `OnVariable` of the system state. That state holds the components every model writes.
+# The initial power of a unit is taken with its status, read from the `OnVariable` of the
+# system state. A must-run unit or a hydro unit without commitment is on without it.
 function _check_initial_power_source(
     sim::Simulation,
     model,
