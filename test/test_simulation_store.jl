@@ -94,7 +94,7 @@ function _run_sim_test(path, sim, variables, model_defs, cache_rules, seed)
                             model_time,
                             Containers.DenseAxisArray(
                                 permutedims(data),
-                                columns,
+                                string.(only(columns)),
                                 1:size(data)[1],
                             ),
                         )
@@ -255,3 +255,88 @@ end
 # TODO: test optimizer stats
 # TODO: unit tests of individual functions, size checks
 # TODO: profiling of memory performance and GC
+
+const _SPARSE_KEY = PSI.VariableKey(ActivePowerVariable, ThermalStandard)
+const _SPARSE_INITIAL_TIME = Dates.DateTime("2020-01-01T00:00:00")
+
+# An HDF store with one decision model, :UC, whose one variable `_SPARSE_KEY` is allocated
+# from the sparse `allocated` result over `horizon` hourly steps.
+function _sparse_hdf_store(f, allocated::SparseAxisArray, horizon::Int)
+    model_params = ModelStoreParams(
+        1,
+        IS.time_period_conversion(Hour(horizon)),
+        IS.time_period_conversion(Hour(horizon)),
+        IS.time_period_conversion(Hour(1)),
+        100.0,
+        Base.UUID("4076af6c-e467-56ae-b986-b466b2749572"),
+    )
+    reqs = SimulationModelStoreRequirements()
+    reqs.variables[_SPARSE_KEY] = PSI._calc_dimensions(allocated, _SPARSE_KEY, 1, horizon)
+    params = SimulationStoreParams(
+        _SPARSE_INITIAL_TIME,
+        Hour(horizon),
+        1,
+        OrderedDict(:UC => model_params),
+        OrderedDict{Symbol, ModelStoreParams}(),
+    )
+    rules = CacheFlushRules(; max_size = 1 * MiB, min_flush_size = 4 * KiB)
+    add_rule!(rules, :UC, _SPARSE_KEY, false)
+    open_store(HdfSimulationStore, mktempdir(), "w") do store
+        initialize_problem_storage!(
+            store,
+            params,
+            Dict(:UC => reqs),
+            SimulationModelStoreRequirements(),
+            rules,
+        )
+        f(store)
+    end
+    return
+end
+
+_write_sparse!(store, data) =
+    write_result!(store, :UC, _SPARSE_KEY, _SPARSE_INITIAL_TIME, _SPARSE_INITIAL_TIME, data)
+_read_sparse(store) =
+    read_result(DataFrames.DataFrame, store, :UC, _SPARSE_KEY, _SPARSE_INITIAL_TIME)
+
+@testset "A sparse result with no entry at the last step reads back at full horizon" begin
+    array = SparseAxisArray(Dict(("a", t) => Float64(t) for t in 1:3))
+    _sparse_hdf_store(array, 4) do store
+        _write_sparse!(store, IOM._to_dense_output(array, 1:4))
+        df = _read_sparse(store)
+        @test DataFrames.nrow(df) == 4
+        @test df.a[1:3] == [1.0, 2.0, 3.0]
+        @test isnan(df.a[4])
+    end
+end
+
+@testset "A sparse result with numeric key elements keeps each value under its own column" begin
+    # Tuple order puts 2 before 10; label order puts "x__10" before "x__2".
+    array = SparseAxisArray(
+        Dict(("x", n, t) => Float64(n) for n in (2, 10) for t in 1:3),
+    )
+    _sparse_hdf_store(array, 3) do store
+        _write_sparse!(store, IOM._to_dense_output(array, 1:3))
+        df = _read_sparse(store)
+        @test all(==(2.0), df[!, "x__2"])
+        @test all(==(10.0), df[!, "x__10"])
+    end
+end
+
+@testset "A sparse result is not written to the HDF store without converting it" begin
+    array = SparseAxisArray(Dict(("a", t) => 1.0 for t in 1:2))
+    _sparse_hdf_store(array, 2) do store
+        @test_throws MethodError _write_sparse!(store, array)
+    end
+end
+
+@testset "A result whose columns differ from the allocated ones fails clearly" begin
+    allocated = SparseAxisArray(Dict((name, t) => 1.0 for name in ("a", "b") for t in 1:2))
+    window = SparseAxisArray(Dict(("a", t) => 1.0 for t in 1:2))
+    _sparse_hdf_store(allocated, 2) do store
+        @test_throws r"ActivePowerVariable__ThermalStandard.*b" _write_sparse!(
+            store,
+            IOM._to_dense_output(window, 1:2),
+        )
+    end
+end

@@ -134,18 +134,6 @@ _uc_model(sys; initial_time) = DecisionModel(
     store_variable_names = true, optimizer = HiGHS_optimizer_small_gap,
     initial_time = initial_time)
 
-function _ordc_template()
-    template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
-    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
-    set_service_model!(
-        template, ServiceModel(OnlineReserve{ReserveUp}, StepwiseCostReserve))
-    set_service_model!(template, ServiceModel(OfflineReserve, StepwiseCostReserve))
-    return template
-end
-
 # Each window and each time step moves the slopes and the middle breakpoint, so an update
 # that keeps a value of the first window gives a mismatch.
 function _set_plain_ts_cost_curve!(sys, unit)
