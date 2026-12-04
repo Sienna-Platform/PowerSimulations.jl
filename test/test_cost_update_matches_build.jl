@@ -13,6 +13,14 @@ const _COST_EXPRESSIONS = (
 const _PWL_LINK_ROWS = (
     PiecewiseLinearBlockIncrementalOfferConstraint,
     PiecewiseLinearBlockDecrementalOfferConstraint,
+    PiecewiseLinearBlockCostCurveConstraint,
+)
+
+# The width rows hold the block widths. Each key is (name, block, time step).
+const _PWL_WIDTH_ROWS = (
+    PiecewiseLinearBlockIncrementalWidthConstraint,
+    PiecewiseLinearBlockDecrementalWidthConstraint,
+    PiecewiseLinearBlockCostCurveWidthConstraint,
 )
 
 _named_terms(expr::JuMP.GenericQuadExpr) = _named_terms(expr.aff)
@@ -78,6 +86,18 @@ function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T
             )
         end
     end
+    for C in _PWL_WIDTH_ROWS
+        PSI.has_container_key(c_fr, C, T) || continue
+        r_up = PSI.get_constraint(c_up, C, T)
+        r_fr = PSI.get_constraint(c_fr, C, T)
+        for key in eachindex(r_fr)
+            append!(
+                out,
+                _term_mismatches(
+                    _row_terms(r_up[key]), _row_terms(r_fr[key]), "$(C)[$(key)]"),
+            )
+        end
+    end
     return out
 end
 
@@ -124,6 +144,42 @@ function _ordc_template()
         template, ServiceModel(OnlineReserve{ReserveUp}, StepwiseCostReserve))
     set_service_model!(template, ServiceModel(OfflineReserve, StepwiseCostReserve))
     return template
+end
+
+# Each window and each time step moves the slopes and the middle breakpoint, so an update
+# that keeps a value of the first window gives a mismatch.
+function _set_plain_ts_cost_curve!(sys, unit)
+    limits = PSY.get_active_power_limits(unit, u"NU")
+    span = limits.max - limits.min
+    ts = make_deterministic_ts(
+        sys,
+        "plain_cost_curve",
+        PiecewiseStepData([limits.min, limits.min + 0.3 * span, limits.max], [20.0, 30.0]),
+        (0.0, 0.001 * span, 0.01 * span),
+        (0.0, 0.1, 1.0);
+        override_min_x = limits.min,
+        override_max_x = limits.max,
+    )
+    key = add_time_series!(sys, unit, ts)
+    _set_plain_cost_curve!(unit, key)
+    return
+end
+
+function _set_plain_cost_curve!(unit, key)
+    cost = deepcopy(get_operation_cost(unit))
+    PSY.set_variable_operation_cost!(
+        cost, make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
+    set_operation_cost!(unit, cost)
+    return
+end
+
+function _plain_dispatch_model(sys; initial_time)
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    return DecisionModel(template, sys; name = "ED", store_variable_names = true,
+        optimizer = HiGHS_optimizer, initial_time = initial_time)
 end
 
 @testset "Cost update matches a fresh build" begin
@@ -215,13 +271,33 @@ end
         sys, _, _, _ = fuel_cost_time_series_system()
         @test isempty(update_vs_fresh_build(_uc_model, sys, ThermalStandard))
     end
+
+    @testset "Plain time-series CostCurve on thermal dispatch" begin
+        sys = load_and_fix_system(PSITestSystems, "c_sys5_ed")
+        _set_plain_ts_cost_curve!(sys, get_component(ThermalStandard, sys, "Park City"))
+        @test isempty(update_vs_fresh_build(_plain_dispatch_model, sys, ThermalStandard))
+
+        # `_cost_mismatches` skips a missing container, so check that the build adds them.
+        model = _plain_dispatch_model(
+            sys;
+            initial_time = first(PSY.get_forecast_initial_times(sys)),
+        )
+        @test build!(model; output_dir = mktempdir(), console_level = Logging.Error) ==
+              PSI.ModelBuildStatus.BUILT
+        container = PSI.get_optimization_container(model)
+        for C in (
+            PiecewiseLinearBlockCostCurveConstraint,
+            PiecewiseLinearBlockCostCurve,
+        )
+            @test PSI.has_container_key(container, C, ThermalStandard)
+        end
+        @test !PSI.has_container_key(
+            container, PiecewiseLinearBlockIncrementalOfferConstraint, ThermalStandard)
+    end
 end
 
 # Park City offers `first_curve` in the first window and `later_curve` in the later windows.
-function _two_window_offer_system(first_curve, later_curve)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
-    unit = get_component(ThermalStandard, sys, "Park City")
-    add_mbc!(sys, make_selector(ThermalStandard, "Park City"))
+function _add_two_window_series!(sys, unit, first_curve, later_curve)
     horizon_count = IS.get_horizon_count(
         PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
     initial_times = collect(PSY.get_forecast_initial_times(sys))
@@ -240,12 +316,30 @@ function _two_window_offer_system(first_curve, later_curve)
         resolution = first(PSY.get_time_series_resolutions(sys)),
         interval = PSY.get_forecast_interval(sys),
     )
-    key = add_time_series!(sys, unit, ts)
+    return add_time_series!(sys, unit, ts)
+end
+
+function _two_window_offer_system(first_curve, later_curve)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    unit = get_component(ThermalStandard, sys, "Park City")
+    add_mbc!(sys, make_selector(ThermalStandard, "Park City"))
+    key = _add_two_window_series!(sys, unit, first_curve, later_curve)
     set_operation_cost!(
         unit,
         to_market_bid_ts_cost(sys, unit, get_operation_cost(unit);
             new_incremental_offer_curves = make_market_bid_ts_curve(
                 key, nothing, IS.NaturalUnit())),
+    )
+    return sys
+end
+
+# The same two windows as a plain time series CostCurve of Park City.
+function _two_window_plain_system(first_curve, later_curve)
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    unit = get_component(ThermalStandard, sys, "Park City")
+    _set_plain_cost_curve!(
+        unit,
+        _add_two_window_series!(sys, unit, first_curve, later_curve),
     )
     return sys
 end
@@ -272,6 +366,14 @@ end
         model, PSI.SimulationState())
     model = _no_min_model(_two_window_offer_system(convex_from_zero, non_convex))
     @test_throws "is non-convex at time step 1" PSI.update_parameters!(
+        model, PSI.SimulationState())
+end
+
+@testset "In-place plain CostCurve update checks the curvature of each new window" begin
+    convex_from_zero = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    non_convex = PiecewiseStepData([0.0, 120.0, 170.0], [20.0, 10.0])
+    model = _no_min_model(_two_window_plain_system(convex_from_zero, non_convex))
+    @test_throws "Plain cost curve for ThermalStandard Park City is non-convex at time step 1" PSI.update_parameters!(
         model, PSI.SimulationState())
 end
 
