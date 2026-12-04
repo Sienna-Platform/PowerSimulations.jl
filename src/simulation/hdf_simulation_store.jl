@@ -570,6 +570,34 @@ function _read_result(
     return data, columns
 end
 
+# The dataset of a 2D result is allocated once, from the columns the first build gives it, so
+# every later result must carry the same columns in the same order.
+function _check_result_columns(
+    store::HdfSimulationStore,
+    model_name::Symbol,
+    key::OptimizationContainerKey,
+    data::DenseAxisArray{Float64, 2},
+)
+    allocated = first(get_column_names(key, _get_dm_dataset(store, model_name, key)))
+    columns = string.(axes(data, 1))
+    columns == allocated && return
+    throw(
+        IS.ConflictingInputsError(
+            "The result $(encode_key_as_string(key)) of $(model_name) has columns that " *
+            "differ from the ones its store allocated: missing $(setdiff(allocated, columns)), " *
+            "unexpected $(setdiff(columns, allocated)).",
+        ),
+    )
+end
+
+_check_result_columns(
+    ::HdfSimulationStore,
+    ::Symbol,
+    ::OptimizationContainerKey,
+    ::DenseAxisArray,
+) =
+    nothing
+
 """
 Write a decision model result for a timestamp to the store.
 """
@@ -581,6 +609,7 @@ function write_result!(
     ::Dates.DateTime,
     data::DenseAxisArray{Float64, N, <:NTuple{N, Any}},
 ) where {N}
+    _check_result_columns(store, model_name, key, data)
     output_cache = get_output_cache(store.cache, model_name, key)
     cur_size = get_size(store.cache)
     add_result!(output_cache, index, to_matrix(data), is_full(store.cache, cur_size))
@@ -637,35 +666,6 @@ function write_result!(
     # Disabled because this is currently a noop.
     #if is_full(store.cache)
     #    _flush_data!(store.cache, store)
-
-    @debug "write_result" get_size(store.cache) encode_key_as_string(key)
-    return
-end
-
-"""
-Write a decision-model result whose container is a `SparseAxisArray`. The
-sparse container is flattened to a `(horizon × n_cols)` `Matrix{Float64}` via
-`to_matrix`, where columns are the unique non-time tuple keys (e.g. for
-post-contingency flows: `(outage_id, branch_name)`). Cache and HDF5 dataset
-shapes match the 3D dense path: `(horizon, n_cols, num_results)`.
-"""
-function write_result!(
-    store::HdfSimulationStore,
-    model_name::Symbol,
-    key::OptimizationContainerKey,
-    index::DecisionModelIndexType,
-    ::Dates.DateTime,
-    data::SparseAxisArray{Float64},
-)
-    output_cache = get_output_cache(store.cache, model_name, key)
-    cur_size = get_size(store.cache)
-    add_result!(output_cache, index, to_matrix(data), is_full(store.cache, cur_size))
-
-    if get_dirty_size(output_cache) >= get_min_flush_size(store.cache)
-        discard = !should_keep_in_cache(output_cache)
-        size_flushed = _flush_data!(output_cache, store, model_name, key, discard)
-        @debug "flushed data" LOG_GROUP_SIMULATION_STORE key size_flushed discard cur_size
-    end
 
     @debug "write_result" get_size(store.cache) encode_key_as_string(key)
     return
