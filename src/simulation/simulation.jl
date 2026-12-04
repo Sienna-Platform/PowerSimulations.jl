@@ -522,7 +522,7 @@ function _initialize_problem_storage!(
                 resolution, # Horizon
                 resolution, # Interval
                 resolution, # Resolution
-                get_base_power(base_params),
+                get_global_normalization_constant(base_params),
                 get_system_uuid(base_params),
             ),
         )

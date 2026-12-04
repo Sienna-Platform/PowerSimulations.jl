@@ -91,7 +91,6 @@ import InfrastructureOptimizationModels:
     CONTAINER_KEY_EMPTY_META
 import InfrastructureOptimizationModels:
     ModelStoreParams, OptimizationContainerMetadata, get_horizon_count,
-    get_base_power,
     get_system_uuid, get_source_data_uuid, make_key,
     DecisionModelStore, write_output!, read_outputs,
     write_optimizer_stats!, DecisionModelIndexType, EmulationModelIndexType,
@@ -136,7 +135,7 @@ import InfrastructureOptimizationModels:
 import InfrastructureOptimizationModels:
     _deserialize_key, _process_timestamps, _should_export,
     _validate_keys, encode_keys_as_strings, get_current_time, get_forecast_horizon,
-    get_model_base_power, get_problem_type, IGNORABLE_FILES,
+    get_global_normalization_constant, get_problem_type, IGNORABLE_FILES,
     MISSING_INITIAL_CONDITIONS_TIME_COUNT, RUN_SIMULATION_TIMER, should_export_aux_variable,
     should_export_dual, should_export_expression, should_export_parameter,
     should_export_variable, check_file_integrity

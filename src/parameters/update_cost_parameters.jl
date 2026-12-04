@@ -96,18 +96,11 @@ function _update_service_cost_parameter_values!(
     return
 end
 
-# Only PSY.OfferCurveCost has time-series cost parameters to update; every other
-# OperationalCost is a no-op. OfferCurveCost is dispatched to the specialized
-# methods below (it is more specific than PSY.OperationalCost), so these
-# fallbacks are only reached for the no-op cases — no `isa` guard needed.
+# Only PSY.OfferCurveCost has time-series startup, shutdown and cost-at-minimum parameters.
+# For every other OperationalCost, these parameters have no update. The PWL parameters have
+# no fallback, because a plain time series CostCurve also uses them.
 handle_variable_cost_parameter(
     ::Union{StartupCostParameter, ShutdownCostParameter, AbstractCostAtMinParameter},
-    ::PSY.OperationalCost, args...) = nothing
-handle_variable_cost_parameter(
-    ::Union{
-        AbstractPiecewiseLinearSlopeParameter,
-        AbstractPiecewiseLinearBreakpointParameter,
-    },
     ::PSY.OperationalCost, args...) = nothing
 handle_variable_cost_parameter(::FuelCostParameter, ::PSY.OperationalCost, args...) =
     nothing
@@ -140,7 +133,7 @@ end
 
 """
 Container that an in-place update of `P` writes: the block variables for a slope, the block
-width rows for a breakpoint. The offer direction of `P` gives the key, as in the build step
+width rows for a breakpoint. The PWL cost sense of `P` gives the key, as in the build step
 `add_pwl_cost_step!`.
 """
 function _pwl_update_target(
@@ -148,7 +141,7 @@ function _pwl_update_target(
     container::OptimizationContainer,
     ::Type{T},
 ) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    return get_variable(container, get_block_variable(get_offer_direction(P)), T)
+    return get_variable(container, get_block_variable(get_pwl_cost_sense(P)), T)
 end
 
 function _pwl_update_target(
@@ -156,7 +149,7 @@ function _pwl_update_target(
     container::OptimizationContainer,
     ::Type{T},
 ) where {P <: AbstractPiecewiseLinearBreakpointParameter, T <: PSY.Component}
-    sense = get_offer_direction(P)
+    sense = get_pwl_cost_sense(P)
     return get_constraint(
         container, get_block_width_constraint(get_block_constraint(sense)), T)
 end
@@ -192,7 +185,7 @@ function update_variable_cost!(
         _converted_piecewise_data(container, function_data, component, power_units)
     _update_pwl_width_constraint!(
         width_container,
-        get_offer_direction(P),
+        get_pwl_cost_sense(P),
         PSY.get_name(component),
         time_period,
         PSY.get_x_coords(converted_data),
@@ -231,7 +224,7 @@ function _update_pwl_offsets!(
     T <: PSY.Component,
     D <: AbstractDeviceFormulation,
 }
-    sense = get_offer_direction(P)
+    sense = get_pwl_cost_sense(P)
     U = POM.get_pwl_priced_variable(sense, T, D)
     rows = get_constraint(container, get_block_constraint(sense), T)
     _update_pwl_offset_rows!(
@@ -248,9 +241,6 @@ function _update_pwl_offsets!(
     )
     return
 end
-
-_expected_curvature(::POM.IncrementalOffer) = "convex"
-_expected_curvature(::POM.DecrementalOffer) = "concave"
 
 # The build checks only the first window. Each new window gets the same checks here.
 function _validate_pwl_window_step(
@@ -273,13 +263,7 @@ function _validate_pwl_window_step(
             ),
         )
     IOM.validate_pwl_cost_data(sense, converted) ||
-        throw(
-            ArgumentError(
-                "$(uppercasefirst(string(sense))) cost curve for " *
-                "$(nameof(T)) $(PSY.get_name(component)) is " *
-                "non-$(_expected_curvature(sense)) at time step $t",
-            ),
-        )
+        POM.throw_pwl_curvature_error(sense, component, " at time step $t")
     return
 end
 
@@ -324,14 +308,14 @@ _cost_ts_key(
     _get_parameter_field(T, op_cost)
 _cost_ts_key(::T, op_cost::PSY.OfferCurveCost) where {T <: ShutdownCostParameter} =
     IS.get_time_series_key(_get_parameter_field(T, op_cost))
-_cost_ts_key(::T, op_cost::PSY.OfferCurveCost) where {T <: _AnyPiecewiseLinearParameter} =
+_cost_ts_key(::T, op_cost::PSY.OperationalCost) where {T <: _AnyPiecewiseLinearParameter} =
     IS.get_time_series_key(PSY.get_value_curve(_get_parameter_field(T, op_cost)))
 
 # A key carries only its store-minted association id; the name lives in the catalog.
 _ts_name_from_key(owner::PSY.Component, key::IS.TimeSeriesKey) =
     IS.get_name(IS.get_time_series_metadata(owner, key))
 
-_cost_ts_name(param, owner, op_cost::PSY.OfferCurveCost) =
+_cost_ts_name(param, owner, op_cost::PSY.OperationalCost) =
     _ts_name_from_key(owner, _cost_ts_key(param, op_cost))
 
 function handle_variable_cost_parameter(
@@ -383,7 +367,7 @@ end
 
 function handle_variable_cost_parameter(
     param::T,
-    op_cost::PSY.OfferCurveCost,
+    op_cost::PSY.OperationalCost,
     component,
     name,
     parameter_array,
@@ -600,7 +584,7 @@ function _update_fuel_cost_values!(raw_values, parameter_array, name)
     return
 end
 
-# Mirror of the objective lines of the build step `add_pwl_cost_step!`: the offer direction
+# Mirror of the objective lines of the build step `add_pwl_cost_step!`: the PWL cost sense
 # gives the block variables, their keys and the sign, and the IOM hook writes the term.
 function update_variable_cost!(
     ::P,
@@ -611,7 +595,7 @@ function update_variable_cost!(
     time_period::Int,
     power_units::IS.AbstractUnitSystem,
 ) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    sense = get_offer_direction(P)
+    sense = get_pwl_cost_sense(P)
     component_name = PSY.get_name(component)
     converted_data =
         _converted_piecewise_data(container, function_data, component, power_units)

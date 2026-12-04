@@ -24,7 +24,7 @@ function IOM.DecisionModel(
         settings,
         nothing;
         name = name,
-        base_power = PSY.get_base_power(sys, u"NU"),
+        global_normalization_constant = PSY.get_base_power(sys, u"NU"),
         system_uuid = PSY.get_system_uuid(sys),
     )
 end
@@ -82,7 +82,7 @@ function IOM.DecisionModel(::Type{MockOperationProblem}; name = nothing, kwargs.
         settings,
         nothing;
         name = name,
-        base_power = PSY.get_base_power(sys, u"NU"),
+        global_normalization_constant = PSY.get_base_power(sys, u"NU"),
         system_uuid = PSY.get_system_uuid(sys),
     )
 end
@@ -111,7 +111,7 @@ function IOM.EmulationModel(::Type{MockEmulationProblem}; name = nothing, kwargs
         settings,
         nothing;
         name = name,
-        base_power = PSY.get_base_power(sys, u"NU"),
+        global_normalization_constant = PSY.get_base_power(sys, u"NU"),
         system_uuid = PSY.get_system_uuid(sys),
     )
 end

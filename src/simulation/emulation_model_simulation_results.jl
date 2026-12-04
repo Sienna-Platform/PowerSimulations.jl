@@ -137,7 +137,7 @@ function _get_store_value(
     len::Union{Nothing, Int} = nothing,
     table_format = TableFormat.LONG,
 )
-    base_power = res.base_power
+    base_power = get_global_normalization_constant(res)
     results = Dict{OptimizationContainerKey, DataFrames.DataFrame}()
     for key in container_keys
         start_time, _len, resolution = _check_offsets(res, key, store, start_time, len)
