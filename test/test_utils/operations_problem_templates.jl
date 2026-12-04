@@ -63,6 +63,7 @@ end
 function _ordc_template()
     template = POM.PowerOperationsProblemTemplate(
         NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+    # Off-line reserve is supplied by units that are off, so the thermals need a commitment.
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))

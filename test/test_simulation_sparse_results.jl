@@ -27,15 +27,14 @@ end
 _sparse_reserve_names(results) =
     filter(n -> startswith(n, "ActivePowerReserveVariable"), list_variable_names(results))
 
-@testset "Sparse reserve results read back with one row per step (in memory: $(in_memory))" for in_memory in
-                                                                                                (
-    true,
-    false,
-)
+# Sparse reserve results read back and export with one row per step.
+@testset "Sparse reserve results (in memory: $(in_memory))" for in_memory in (true, false)
     sys = _ordc_reserve_system()
     horizon = PSY.get_forecast_horizon(sys) ÷ PSY.get_time_series_resolutions(sys)[1]
     sim = _ordc_simulation(sys)
-    @test execute!(sim; in_memory = in_memory) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    exports = [OptimizationProblemOutputsExport("UC"; store_all_variables = true)]
+    @test execute!(sim; in_memory = in_memory, exports = exports) ==
+          PSI.RunStatus.SUCCESSFULLY_FINALIZED
     results = get_decision_problem_results(SimulationResults(sim), "UC")
     names = _sparse_reserve_names(results)
     @test !isempty(names)
@@ -43,14 +42,7 @@ _sparse_reserve_names(results) =
         @test length(unique(df.DateTime)) == horizon
         @test !any(isnan, df.value)
     end
-end
 
-@testset "Exported sparse reserve results have one row per step" begin
-    sys = _ordc_reserve_system()
-    horizon = PSY.get_forecast_horizon(sys) ÷ PSY.get_time_series_resolutions(sys)[1]
-    sim = _ordc_simulation(sys)
-    exports = [OptimizationProblemOutputsExport("UC"; store_all_variables = true)]
-    @test execute!(sim; exports = exports) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     variables_dir = joinpath(PSI.get_results_dir(sim), "UC", "variables")
     files = filter(f -> startswith(f, "ActivePowerReserveVariable"), readdir(variables_dir))
     @test !isempty(files)

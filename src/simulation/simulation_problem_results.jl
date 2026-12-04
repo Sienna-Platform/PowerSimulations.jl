@@ -47,7 +47,7 @@ function SimulationProblemResults{T}(
     )
     return SimulationProblemResults{T}(
         model_name,
-        problem_params.base_power,
+        get_global_normalization_constant(problem_params),
         path,
         results_output_path,
         time_steps,
@@ -65,11 +65,10 @@ IOM.get_system(res::SimulationProblemResults) = res.system
 IS.get_source_data(res::SimulationProblemResults) = get_system(res)  # Needed for compatibility with the IS.Outputs interface
 IOM.get_resolution(res::SimulationProblemResults) = res.resolution
 get_execution_path(res::SimulationProblemResults) = res.execution_path
-IOM.get_model_base_power(res::SimulationProblemResults) = res.base_power
+IOM.get_global_normalization_constant(res::SimulationProblemResults) = res.base_power
 get_system_uuid(results::PSI.SimulationProblemResults) = results.system_uuid
 IS.get_timestamp(result::SimulationProblemResults) = result.results_timestamps
 IOM.get_interval(res::SimulationProblemResults) = res.timestamps.step
-IOM.get_base_power(result::SimulationProblemResults) = result.base_power
 get_output_dir(res::SimulationProblemResults) = res.results_output_folder
 
 # IOM.export_realized_outputs(::IS.Outputs) calls IOM.read_outputs_with_keys, which IOM only
