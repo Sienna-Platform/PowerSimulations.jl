@@ -87,18 +87,6 @@ _uc_model(sys; initial_time) = DecisionModel(
     store_variable_names = true, optimizer = HiGHS_optimizer_small_gap,
     initial_time = initial_time)
 
-function _ordc_template()
-    template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
-    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
-    set_device_model!(template, PowerLoad, StaticPowerLoad)
-    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
-    set_service_model!(
-        template, ServiceModel(OnlineReserve{ReserveUp}, StepwiseCostReserve))
-    set_service_model!(template, ServiceModel(OfflineReserve, StepwiseCostReserve))
-    return template
-end
-
 @testset "Cost update matches a fresh build" begin
     @testset "Time-series offer at 5-minute resolution" begin
         sys = load_and_fix_system(PSITestSystems, "c_sys5_ed")

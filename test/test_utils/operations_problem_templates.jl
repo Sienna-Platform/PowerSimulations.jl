@@ -58,3 +58,16 @@ function test_template_economic_dispatch(network = CopperPlateNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     return template
 end
+
+# Unit commitment with a range reserve and time-series stepwise-cost (ORDC) reserves.
+function _ordc_template()
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveDown}, RangeReserve))
+    set_service_model!(
+        template, ServiceModel(OnlineReserve{ReserveUp}, StepwiseCostReserve))
+    set_service_model!(template, ServiceModel(OfflineReserve, StepwiseCostReserve))
+    return template
+end
