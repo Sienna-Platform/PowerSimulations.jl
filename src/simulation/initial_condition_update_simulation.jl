@@ -203,28 +203,22 @@ function IOM.update_initial_conditions!(
     return
 end
 
+_status_variable(::Type{DeviceStatus}) = OnVariable
+_status_variable(::Type{DeviceReservationStatus}) = ReservationVariable
+
 function IOM.update_initial_conditions!(
     ics::T,
     state::SimulationState,
     ::Dates.Millisecond,
 ) where {
+    S <: Union{DeviceStatus, DeviceReservationStatus},
     T <: Union{
-        Vector{
-            Union{
-                InitialCondition{DeviceStatus, Nothing},
-                InitialCondition{DeviceStatus, Float64},
-            },
-        },
-        Vector{
-            Union{
-                InitialCondition{DeviceStatus, Nothing},
-                InitialCondition{DeviceStatus, JuMP.VariableRef},
-            },
-        },
+        Vector{Union{InitialCondition{S, Nothing}, InitialCondition{S, Float64}}},
+        Vector{Union{InitialCondition{S, Nothing}, InitialCondition{S, JuMP.VariableRef}}},
     },
 }
     isempty(ics) && return
-    key = VariableKey(OnVariable, get_component_type(first(ics)))
+    key = VariableKey(_status_variable(S), get_component_type(first(ics)))
     var_val = get_system_state_value(state, key)
     for ic in ics
         isnothing(get_value(ic)) && continue

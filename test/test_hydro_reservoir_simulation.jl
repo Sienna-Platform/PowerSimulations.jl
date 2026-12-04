@@ -164,4 +164,16 @@ const _PUMP_GENERATION_COSTS = (1.0e4, 0.0)
     else
         @test isapprox(last_power, 0.0; atol = 1e-6)
     end
+    # The step-2 reservation status is the realized one of the last step-1 period: 1 when
+    # the pump generates, 0 when it pumps or idles.
+    container = IOM.get_optimization_container(decision_model)
+    ic = only(
+        IOM.get_initial_condition(container, DeviceReservationStatus(), HydroPumpTurbine),
+    )
+    ed_results = get_decision_problem_results(SimulationResults(sim), "ED")
+    set_system!(ed_results, sys)
+    reservation =
+        read_realized_variable(ed_results, "ReservationVariable__HydroPumpTurbine")
+    @test isapprox(IOM.get_condition(ic), reservation[24, "value"]; atol = 1e-6)
+    @test isapprox(IOM.get_condition(ic), iszero(cost) ? 1.0 : 0.0; atol = 1e-6)
 end
