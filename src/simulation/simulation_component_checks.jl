@@ -363,7 +363,7 @@ function _check_initial_power_source(
     end
     missing_names = Set{String}(
         get_component_name(ic) for ic in ics if
-        !IOM.get_must_run(IOM.get_component(ic)) && !in_state(get_component_name(ic))
+        !_is_on_without_status(IOM.get_component(ic)) && !in_state(get_component_name(ic))
     )
     isempty(missing_names) && return
     _throw_missing_writer(model, status_key,

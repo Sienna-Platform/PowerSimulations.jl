@@ -910,7 +910,7 @@ function _serialize_attributes(store::HdfSimulationStore)
         HDF5.attributes(problem_group)["interval_ms"] =
             Dates.Millisecond(params.decision_models_params[problem].interval).value
         HDF5.attributes(problem_group)["base_power"] =
-            params.decision_models_params[problem].base_power
+            get_global_normalization_constant(params.decision_models_params[problem])
         HDF5.attributes(problem_group)["system_uuid"] =
             string(params.decision_models_params[problem].system_uuid)
     end
@@ -926,7 +926,8 @@ function _serialize_attributes(store::HdfSimulationStore)
             Dates.Millisecond(em_params.resolution).value
         HDF5.attributes(emulation_group)["interval_ms"] =
             Dates.Millisecond(em_params.interval).value
-        HDF5.attributes(emulation_group)["base_power"] = em_params.base_power
+        HDF5.attributes(emulation_group)["base_power"] =
+            get_global_normalization_constant(em_params)
         HDF5.attributes(emulation_group)["system_uuid"] = string(em_params.system_uuid)
     end
     return

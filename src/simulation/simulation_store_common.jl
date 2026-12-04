@@ -78,9 +78,12 @@ function _write_model_field_results!(
         mkpath(exports_path)
     end
 
+    time_steps = get_time_steps(container)
     for (key, value) in _result_source(container, field)
         !should_write_resulting_value(key) && continue
-        data = _result_values(container, key, value, field)
+        # Dense, one row per time step, as IOM's own result writer stores it.
+        data =
+            IOM._to_dense_output(_result_values(container, key, value, field), time_steps)
         write_result!(store, model_name, key, index, update_timestamp, data)
 
         if !isnothing(export_params) &&
