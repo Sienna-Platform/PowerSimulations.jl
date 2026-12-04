@@ -140,7 +140,7 @@ import InfrastructureOptimizationModels:
     should_export_dual, should_export_expression, should_export_parameter,
     should_export_variable, check_file_integrity
 import PowerOperationsModels:
-    _get_parameter_field, DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
+    get_parameter_field, DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
     get_output_offer_curves, MultiStartVariable, requires_reconciliation,
     BUILD_PROBLEMS_TIMER
 import InfrastructureOptimizationModels: get_pwl_anchor_points, get_pwl_offset_multipliers
