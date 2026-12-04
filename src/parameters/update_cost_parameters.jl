@@ -305,11 +305,11 @@ _cost_ts_key(
     ::T,
     op_cost::PSY.OfferCurveCost,
 ) where {T <: Union{StartupCostParameter, AbstractCostAtMinParameter}} =
-    _get_parameter_field(T, op_cost)
+    get_parameter_field(T, op_cost)
 _cost_ts_key(::T, op_cost::PSY.OfferCurveCost) where {T <: ShutdownCostParameter} =
-    IS.get_time_series_key(_get_parameter_field(T, op_cost))
+    IS.get_time_series_key(get_parameter_field(T, op_cost))
 _cost_ts_key(::T, op_cost::PSY.OperationalCost) where {T <: _AnyPiecewiseLinearParameter} =
-    IS.get_time_series_key(PSY.get_value_curve(_get_parameter_field(T, op_cost)))
+    IS.get_time_series_key(PSY.get_value_curve(get_parameter_field(T, op_cost)))
 
 # A key carries only its store-minted association id; the name lives in the catalog.
 _ts_name_from_key(owner::PSY.Component, key::IS.TimeSeriesKey) =
@@ -333,7 +333,7 @@ function handle_variable_cost_parameter(
 ) where {
     T <: Union{StartupCostParameter, ShutdownCostParameter, AbstractCostAtMinParameter},
 }
-    is_time_variant(_get_parameter_field(T, op_cost)) || return
+    is_time_variant(get_parameter_field(T, op_cost)) || return
     ts_name = _cost_ts_name(param, component, op_cost)
     raw_values = get_time_series_values!(
         ts_type,
@@ -378,7 +378,7 @@ function handle_variable_cost_parameter(
     horizon,
     ts_type,
 ) where {T <: _AnyPiecewiseLinearParameter}
-    offer_curve = _get_parameter_field(T, op_cost)
+    offer_curve = get_parameter_field(T, op_cost)
     is_time_variant(offer_curve) || return
     container = get_optimization_container(model)
     ts_name = _cost_ts_name(param, component, op_cost)
