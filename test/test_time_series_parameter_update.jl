@@ -101,8 +101,12 @@ end
           IOM.ModelBuildStatus.BUILT
     _test_value_axes_update!(model, IS.Deterministic, cases, expected)
     # Refreshed through the reader over the "factors" forecasts.
-    @test (IS.Deterministic, "factors", Dates.Millisecond(Hour(1))) in
-          keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    @test (
+        IS.Deterministic,
+        "factors",
+        Dates.Millisecond(Hour(1)),
+        Dates.Millisecond(Hour(24)),
+    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
 end
 
 # Adds a 48-hour "factors" series whose steps have the shape of `value_axes`, and returns the
@@ -130,12 +134,23 @@ end
     expected = [_add_value_axes_single_series!(sys, c, axes) for (_, _, c, axes) in cases]
     template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
-    model = EmulationModel(template, sys; optimizer = HiGHS_optimizer, resolution = Hour(1))
+    # A left-hand-side parameter needs a rebuild at every step of a recurrent solve.
+    model = EmulationModel(
+        template,
+        sys;
+        optimizer = HiGHS_optimizer,
+        resolution = Hour(1),
+        rebuild_model = true,
+    )
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           IOM.ModelBuildStatus.BUILT
     _test_value_axes_update!(model, IS.SingleTimeSeries, cases, expected)
-    @test (IS.SingleTimeSeries, "factors", Dates.Millisecond(Hour(1))) in
-          keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    @test (
+        IS.SingleTimeSeries,
+        "factors",
+        Dates.Millisecond(Hour(1)),
+        IOM.get_interval(IOM.get_settings(model)),
+    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
 end
 
 # Gives the Bus4 load the same forecast array as the Bus2 load, so the two share one
@@ -224,6 +239,7 @@ end
         PSY.DeterministicSingleTimeSeries,
         "max_active_power",
         Dates.Millisecond(Hour(1)),
+        Dates.Millisecond(Hour(1)),
     ) in
           keys(IOM.get_time_series_readers(IOM.get_internal(model)))
 end
@@ -273,7 +289,12 @@ end
     # Both parameters refresh in the batch, served by one reader.
     @test PSI._refresh_reader_parameters!(model) == Set(param_keys)
     @test collect(keys(IOM.get_time_series_readers(IOM.get_internal(model)))) ==
-          [(PSY.Deterministic, "max_active_power", Dates.Millisecond(Hour(1)))]
+          [(
+        PSY.Deterministic,
+        "max_active_power",
+        Dates.Millisecond(Hour(1)),
+        Dates.Millisecond(Hour(24)),
+    )]
 end
 
 @testset "Reserve requirements refresh from the reader between solves" begin
