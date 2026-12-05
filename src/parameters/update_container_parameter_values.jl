@@ -168,7 +168,7 @@ const _ReaderSeries = Union{PSY.AbstractDeterministic, PSY.SingleTimeSeries}
 # series type alone picks the reader.
 _reader_source(
     ::Type{<:ParameterType},
-    ::Type{<:PSY.Component},
+    ::Type{<:IS.InfrastructureSystemsComponent},
     ::Any,
     ::Any,
     ::IOM.AbstractOptimizationModel,
