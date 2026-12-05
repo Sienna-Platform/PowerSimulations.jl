@@ -132,24 +132,24 @@ function _pad_to_blocks(value::PSY.PiecewiseStepData, n_blocks::Int)
 end
 
 """
-Container that an in-place update of `P` writes: the block variables for a slope, the block
-width rows for a breakpoint. The PWL cost sense of `P` gives the key, as in the build step
-`add_pwl_cost_step!`.
+Container that an in-place update writes: the block variables for a slope, the block width
+rows for a breakpoint. `sense` gives the key, as in the build step `add_pwl_cost_step!`.
 """
 function _pwl_update_target(
-    ::P,
+    ::AbstractPiecewiseLinearSlopeParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     ::Type{T},
-) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    return get_variable(container, get_block_variable(get_pwl_cost_sense(P)), T)
+) where {T <: PSY.Component}
+    return get_variable(container, get_block_variable(sense), T)
 end
 
 function _pwl_update_target(
-    ::P,
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     ::Type{T},
-) where {P <: AbstractPiecewiseLinearBreakpointParameter, T <: PSY.Component}
-    sense = get_pwl_cost_sense(P)
+) where {T <: PSY.Component}
     return get_constraint(
         container, get_block_width_constraint(get_block_constraint(sense)), T)
 end
@@ -174,6 +174,7 @@ end
 # Breakpoints re-parametrize the block-width constraint's RHS in place; no objective term changes.
 function update_variable_cost!(
     ::P,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     width_container::SparseAxisArray{JuMP.ConstraintRef},
     function_data::PSY.PiecewiseStepData,
@@ -185,7 +186,7 @@ function update_variable_cost!(
         _converted_piecewise_data(container, function_data, component, power_units)
     _update_pwl_width_constraint!(
         width_container,
-        get_pwl_cost_sense(P),
+        sense,
         PSY.get_name(component),
         time_period,
         PSY.get_x_coords(converted_data),
@@ -394,6 +395,7 @@ function handle_variable_cost_parameter(
     )
     _update_piecewise_cost_values!(
         param,
+        get_pwl_cost_sense(T),
         container,
         raw_values,
         parameter_array,
@@ -441,6 +443,7 @@ function handle_variable_cost_parameter(
     )
     _update_piecewise_cost_values!(
         param,
+        get_pwl_cost_sense(T),
         container,
         raw_values,
         parameter_array,
@@ -481,6 +484,7 @@ end
 # Function barrier, as in `_update_scalar_cost_values!`.
 function _update_piecewise_cost_values!(
     param::T,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     raw_values,
     parameter_array,
@@ -497,8 +501,9 @@ function _update_piecewise_cost_values!(
     _edits_in_place(container) || return
     _update_piecewise_cost_rows!(
         param,
+        sense,
         container,
-        _pwl_update_target(param, container, typeof(component)),
+        _pwl_update_target(param, sense, container, typeof(component)),
         raw_values,
         n_blocks,
         component,
@@ -510,6 +515,7 @@ end
 # Function barrier: the target comes from a container lookup, once for each component.
 function _update_piecewise_cost_rows!(
     param::_AnyPiecewiseLinearParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     target::SparseAxisArray,
     raw_values,
@@ -520,6 +526,7 @@ function _update_piecewise_cost_rows!(
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         update_variable_cost!(
             param,
+            sense,
             container,
             target,
             _pad_to_blocks(value, n_blocks),
@@ -588,6 +595,7 @@ end
 # gives the block variables, their keys and the sign, and the IOM hook writes the term.
 function update_variable_cost!(
     ::P,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     blocks::SparseAxisArray{JuMP.VariableRef},
     function_data::PSY.PiecewiseStepData,
@@ -595,7 +603,6 @@ function update_variable_cost!(
     time_period::Int,
     power_units::IS.AbstractUnitSystem,
 ) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    sense = get_pwl_cost_sense(P)
     component_name = PSY.get_name(component)
     converted_data =
         _converted_piecewise_data(container, function_data, component, power_units)
