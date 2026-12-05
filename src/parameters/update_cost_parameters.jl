@@ -456,6 +456,78 @@ function handle_variable_cost_parameter(
     return
 end
 
+# Per-device reserve offers: POM keys them by the device-service pair and the service name,
+# one row per offering device of `D`.
+function IOM.update_container_parameter_values!(
+    optimization_container::OptimizationContainer,
+    model::IOM.AbstractOptimizationModel,
+    key::ParameterKey{T, IOM.ComponentPairKey{D, S}},
+    ::DatasetContainer{InMemoryDataset},
+) where {T <: _AnyPiecewiseLinearParameter, D <: PSY.Component, S <: PSY.Service}
+    parameter_array = get_parameter_array(optimization_container, key)
+    _update_reserve_offer_values!(parameter_array, T(), D, key.meta, model)
+    return
+end
+
+function _update_reserve_offer_values!(
+    parameter_array::DenseAxisArray,
+    param::T,
+    ::Type{D},
+    service_name::String,
+    model::DecisionModel,
+) where {T <: _AnyPiecewiseLinearParameter, D <: PSY.Component}
+    container = get_optimization_container(model)
+    _edits_in_place(container) && is_synchronized(container) &&
+        error(
+            "Cannot update $(T) on a synchronized container; objective expressions would " *
+            "be re-augmented and double-counted",
+        )
+    initial_forecast_time = get_current_time(model)
+    horizon = get_time_steps(container)[end]
+    system = get_system(model)
+    sense = POM.ReserveOffer(service_name)
+    for name in axes(parameter_array, 1)
+        device = PSY.get_component(D, system, name)
+        isnothing(device) && error(
+            "Component $(D) named '$(name)' is no longer in the system; " *
+            "cannot update parameter $(T)",
+        )
+        raw_values = get_time_series_values!(
+            POM._reserve_offer_ts_type(PSY.get_operation_cost(device)),
+            model,
+            device,
+            service_name,
+            initial_forecast_time,
+            horizon,
+        )
+        _validate_reserve_offer_curves(param, sense, device, raw_values)
+        # `set_service_bid!` stores every reserve offer in natural units.
+        _update_piecewise_cost_values!(param, sense, container, raw_values,
+            parameter_array, device, name, IS.NaturalUnit())
+    end
+    return
+end
+
+# The build checks only the first window, and a rebuild reuses these values unchecked.
+_validate_reserve_offer_curves(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
+
+function _validate_reserve_offer_curves(
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    sense::POM.ReserveOffer,
+    device::PSY.Component,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
+)
+    for (t, value) in enumerate(raw_values)
+        IOM.validate_pwl_cost_data(sense, value) || throw(
+            ArgumentError(
+                "Reserve offer curve of $(nameof(typeof(device))) $(PSY.get_name(device)) " *
+                "for $(sense.service_name) is non-convex at time step $t",
+            ),
+        )
+    end
+    return
+end
+
 _validate_reserve_curve_starts(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
 
 # The build checks only the first window. A demand curve has no offset, so it starts at 0.

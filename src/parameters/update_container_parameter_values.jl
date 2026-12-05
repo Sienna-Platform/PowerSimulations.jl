@@ -94,7 +94,7 @@ end
 # IOM picks the reader from the container and the series type.
 _reader_source(
     ::Type{<:ParameterType},
-    ::Type{<:PSY.Component},
+    ::Type{<:IS.InfrastructureSystemsComponent},
     ::Any,
     ::Any,
     ::IOM.AbstractOptimizationModel,

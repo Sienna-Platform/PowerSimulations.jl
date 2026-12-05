@@ -21,6 +21,7 @@ const _PWL_WIDTH_ROWS = (
     PiecewiseLinearBlockIncrementalWidthConstraint,
     PiecewiseLinearBlockDecrementalWidthConstraint,
     PiecewiseLinearBlockCostCurveWidthConstraint,
+    ReserveOfferBlockWidthConstraint,
 )
 
 _named_terms(expr::JuMP.GenericQuadExpr) = _named_terms(expr.aff)
@@ -91,6 +92,11 @@ function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T
         r_up = PSI.get_constraint(c_up, C, T)
         r_fr = PSI.get_constraint(c_fr, C, T)
         for key in eachindex(r_fr)
+            # A model that kept an older window's curve can lack a block of the new one.
+            if !haskey(r_up.data, key)
+                push!(out, "$(C)[$(key)]: missing in the updated model")
+                continue
+            end
             append!(
                 out,
                 _term_mismatches(
@@ -168,6 +174,59 @@ function _plain_dispatch_model(sys; initial_time)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     return DecisionModel(template, sys; name = "ED", store_variable_names = true,
         optimizer = HiGHS_optimizer, initial_time = initial_time)
+end
+
+# Each thermal unit in `reserve` offers 2 blocks in the first window and, by default, 3 dearer
+# blocks in the later windows, so an update that keeps the first window's offer mismatches.
+function _add_window_reserve_offers!(sys, reserve;
+    later = p -> PiecewiseStepData([0.0, 30.0, 60.0, 100.0], [p + 5, 1.5(p + 5), 2(p + 5)]),
+)
+    horizon_count = IS.get_horizon_count(
+        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    units = [g for g in get_components(ThermalStandard, sys) if reserve in PSY.get_services(g)]
+    for (i, g) in enumerate(units)
+        energy_slope = PSY.get_proportional_term(
+            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))))
+        set_operation_cost!(
+            g,
+            MarketBidCost(;
+                minimum_energy_offer = LinearCurve(0.0),
+                start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+                shut_down = LinearCurve(0.0),
+                incremental_offer_curves = make_market_bid_curve(
+                    [0.0, get_max_active_power(g, u"NU")], [energy_slope], 0.0;
+                    power_units = IS.NaturalUnit()),
+            ),
+        )
+        p = 8.0 + 2.0 * i
+        data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
+        for (w, initial_time) in enumerate(initial_times)
+            curve = if w == 1
+                PiecewiseStepData([0.0, 50.0, 100.0], [p, 1.5p])
+            else
+                later(p)
+            end
+            data[initial_time] = fill(curve, horizon_count)
+        end
+        ts = Deterministic(;
+            name = get_name(reserve),
+            data = data,
+            resolution = first(PSY.get_time_series_resolutions(sys)),
+            interval = PSY.get_forecast_interval(sys),
+        )
+        PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
+    end
+    return units
+end
+
+function _reserve_offer_template()
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    return template
 end
 
 @testset "Cost update matches a fresh build" begin
@@ -281,6 +340,30 @@ end
         end
         @test !PSI.has_container_key(
             container, PiecewiseLinearBlockIncrementalOfferConstraint, ThermalStandard)
+    end
+
+    @testset "Per-device reserve offers that vary by window" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+        reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+        @test !isempty(_add_window_reserve_offers!(sys, reserve))
+        offer_model(s; initial_time) = DecisionModel(
+            _reserve_offer_template(), s; name = "UC", store_variable_names = true,
+            optimizer = HiGHS_optimizer, initial_time = initial_time)
+        @test isempty(update_vs_fresh_build(offer_model, sys, ThermalStandard))
+
+        # A model that rebuilds reads the updated values, and the store writes them.
+        initial_time = first(PSY.get_forecast_initial_times(sys))
+        rebuilt = DecisionModel(_reserve_offer_template(), sys; name = "UC",
+            optimizer = HiGHS_optimizer, initial_time = initial_time,
+            rebuild_model = true)
+        models = SimulationModels(; decision_models = [rebuilt])
+        sequence = SimulationSequence(;
+            models = models, ini_cond_chronology = InterProblemChronology())
+        sim = Simulation(; name = "reserve_offer_rebuild", steps = 2, models = models,
+            sequence = sequence, initial_time = initial_time,
+            simulation_folder = mktempdir())
+        @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+        @test execute!(sim; in_memory = false) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     end
 end
 
@@ -398,5 +481,19 @@ end
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
     @test_throws "starts at 0.1. It must start at 0.0 (system base per unit, time step 1)." PSI.update_parameters!(
+        model, PSI.SimulationState())
+end
+
+@testset "In-place reserve offer update checks the curvature of each new window" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    _add_window_reserve_offers!(sys, reserve;
+        later = p -> PiecewiseStepData([0.0, 50.0, 100.0], [2p, p]))
+    model = DecisionModel(_reserve_offer_template(), sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    IOM.advance_execution_count!(model)
+    @test_throws "for Reserve1 is non-convex at time step 1" PSI.update_parameters!(
         model, PSI.SimulationState())
 end
