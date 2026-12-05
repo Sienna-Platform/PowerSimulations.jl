@@ -53,7 +53,7 @@ function POM.construct_device!(
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
     ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
-    ::IOM.NetworkModel{CopperPlateNetworkModel},
+    ::POM.NetworkModel{CopperPlateNetworkModel},
 )
     push!(PROBED_INITIAL_TIMES, IOM.get_initial_time(container))
     return
@@ -63,7 +63,7 @@ POM.construct_device!(
     ::PSY.System,
     ::IOM.ModelConstructStage,
     ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
-    ::IOM.NetworkModel{CopperPlateNetworkModel},
+    ::POM.NetworkModel{CopperPlateNetworkModel},
 ) = nothing
 
 @testset "A rebuilt model builds at the step it solves" begin

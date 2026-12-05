@@ -43,7 +43,7 @@ function POM.construct_device!(
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
     model::IOM.DeviceModel{PowerLoad, WindowRollProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 )
     IOM.add_param_container_shared_axes!(
         container,
@@ -62,7 +62,7 @@ POM.construct_device!(
     ::PSY.System,
     ::IOM.ModelConstructStage,
     ::IOM.DeviceModel{PowerLoad, WindowRollProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 ) = nothing
 
 # What the decision state and the system state hold each time a model reads its parameters
