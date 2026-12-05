@@ -34,7 +34,7 @@ function POM.construct_device!(
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
     model::IOM.DeviceModel{PowerLoad, UnionColumnsProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 )
     segments = IOM.get_attribute(model, "segments")
     if isempty(segments)
@@ -62,7 +62,7 @@ POM.construct_device!(
     ::PSY.System,
     ::IOM.ModelConstructStage,
     ::IOM.DeviceModel{PowerLoad, UnionColumnsProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 ) = nothing
 
 function IOM.update_container_parameter_values!(
