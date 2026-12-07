@@ -88,8 +88,10 @@ function IOM.update_initial_conditions!(
     return
 end
 
-# A unit that no model commits is on when it is must-run.
+# A unit that no model commits is on when it is must-run. A hydro unit is on unless a model
+# commits it.
 _is_on_without_status(comp::PSY.Component) = POM.is_must_run(comp)
+_is_on_without_status(::PSY.HydroGen) = true
 
 function _set_initial_power_with_status!(
     ic::InitialCondition,
@@ -142,6 +144,31 @@ function _update_initial_power!(
     return
 end
 
+# Without a commitment, the power of a hydro unit is inside its model bounds, which can be
+# below the PSY minimum power (a pump with a reservation generates 0).
+function _update_initial_power!(
+    ic::InitialCondition,
+    state::SimulationState,
+    status_key::VariableKey,
+    var_val::Float64,
+    comp::PSY.HydroGen,
+    comp_name::String,
+)
+    system_states = get_system_states(state)
+    if POM.is_must_run(comp) || !has_dataset(system_states, status_key) ||
+       !_has_component(get_dataset(system_states, status_key), comp_name)
+        set_ic_quantity!(ic, var_val)
+        return
+    end
+    status_val = _get_state_value(
+        get_system_state_value(state, status_key),
+        status_key,
+        comp_name,
+    )
+    _set_initial_power_with_status!(ic, status_val, var_val, comp, comp_name)
+    return
+end
+
 function IOM.update_initial_conditions!(
     ics::T,
     state::SimulationState,
@@ -176,28 +203,22 @@ function IOM.update_initial_conditions!(
     return
 end
 
+_status_variable(::Type{DeviceStatus}) = OnVariable
+_status_variable(::Type{DeviceReservationStatus}) = ReservationVariable
+
 function IOM.update_initial_conditions!(
     ics::T,
     state::SimulationState,
     ::Dates.Millisecond,
 ) where {
+    S <: Union{DeviceStatus, DeviceReservationStatus},
     T <: Union{
-        Vector{
-            Union{
-                InitialCondition{DeviceStatus, Nothing},
-                InitialCondition{DeviceStatus, Float64},
-            },
-        },
-        Vector{
-            Union{
-                InitialCondition{DeviceStatus, Nothing},
-                InitialCondition{DeviceStatus, JuMP.VariableRef},
-            },
-        },
+        Vector{Union{InitialCondition{S, Nothing}, InitialCondition{S, Float64}}},
+        Vector{Union{InitialCondition{S, Nothing}, InitialCondition{S, JuMP.VariableRef}}},
     },
 }
     isempty(ics) && return
-    key = VariableKey(OnVariable, get_component_type(first(ics)))
+    key = VariableKey(_status_variable(S), get_component_type(first(ics)))
     var_val = get_system_state_value(state, key)
     for ic in ics
         isnothing(get_value(ic)) && continue
