@@ -1,5 +1,5 @@
 """
-Give `thermal` a `FuelCurve` whose fuel cost reads a "fuel_cost" series. The series mirrors
+Give `thermal` an `EnergyInputCurve` whose fuel cost reads a "fuel_cost" series. The series mirrors
 the windows, resolution and interval of `sys`'s load forecast, and each window holds distinct
 values, so a parameter frozen at build time reads back the wrong step. Returns the fuel cost
 data by window and the forecast windows.
@@ -28,7 +28,7 @@ function add_fuel_cost_time_series!(sys::PSY.System, thermal::PSY.ThermalStandar
     PSY.set_operation_cost!(
         thermal,
         PSY.ThermalGenerationCost(;
-            variable_operation_cost = PSY.FuelCurve(
+            variable_operation_cost = PSY.EnergyInputCurve(
                 PSY.LinearCurve(0.0, 5.0),
                 PSY.MMBtu,
                 fuel_key,

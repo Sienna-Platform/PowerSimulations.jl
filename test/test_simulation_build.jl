@@ -691,7 +691,11 @@ end
         cost = get_operation_cost(unit)
         set_operation_cost!(unit,
             ThermalGenerationCost(;
-                variable_operation_cost = FuelCurve(LinearCurve(0.0, 5.0), PSY.MMBtu, 3.0),
+                variable_operation_cost = EnergyInputCurve(
+                    LinearCurve(0.0, 5.0),
+                    PSY.MMBtu,
+                    3.0,
+                ),
                 fixed = get_fixed(cost),
                 start_up = get_start_up(cost),
                 shut_down = get_shut_down(cost),

@@ -1037,7 +1037,12 @@ function update_model!(model::IOM.AbstractOptimizationModel, sim::Simulation)
         # The build reads time series at the initial time; the model's clock needs it back.
         initial_time = get_initial_time(model)
         set_initial_time!(model, get_current_time(sim))
-        POM.build_problem!(container, get_template(model), get_system(model))
+        POM.build_problem!(
+            container,
+            get_template(model),
+            get_system(model),
+            IOM.get_schedule_catalog!(model),
+        )
         set_initial_time!(model, initial_time)
         IOM.set_released!(model, false)
     end
