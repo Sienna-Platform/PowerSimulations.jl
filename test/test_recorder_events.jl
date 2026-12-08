@@ -3,8 +3,8 @@
 # This test exercises the recorder-event machinery through a `Simulation` instead, since PSI
 # genuinely records both event types on that path.
 @testset "Show recorder events in a Simulation" begin
-    template_uc = test_template_unit_commitment(CopperPlateNetworkModel)
-    template_ed = test_template_economic_dispatch(CopperPlateNetworkModel)
+    template_uc = test_template_unit_commitment(CopperPlateNetwork)
+    template_ed = test_template_economic_dispatch(CopperPlateNetwork)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
     c_sys5_ed = PSB.build_system(PSITestSystems, "c_sys5_ed")
 
@@ -114,7 +114,7 @@
 end
 
 @testset "A failed model execution writes a failed status line" begin
-    template_uc = test_template_unit_commitment(CopperPlateNetworkModel)
+    template_uc = test_template_unit_commitment(CopperPlateNetwork)
     c_sys5_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
     optimizer = optimizer_with_attributes(
         HiGHS.Optimizer,

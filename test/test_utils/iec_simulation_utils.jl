@@ -159,7 +159,7 @@ function run_iec_sim(sys::System, comp_name::String, ::Type{T};
     device_to_formulation = FormulationDict(
         Source => DeviceModel(
             Source,
-            ImportExportSourceModel;
+            ImportExportSourceDispatch;
             attributes = Dict("reservation" => reservation),
         ),
     )

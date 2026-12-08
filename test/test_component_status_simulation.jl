@@ -15,7 +15,7 @@
     add_time_series!(sys, line, Deterministic(POM.AVAILABLE_SCHEDULE, data, resolution))
 
     template =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     model = DecisionModel(template, sys; name = "ED", optimizer = HiGHS_optimizer)
     models = SimulationModels(; decision_models = [model])
     sim = Simulation(;
@@ -123,7 +123,7 @@ end
         Deterministic(POM.AVAILABLE_SCHEDULE, outage_series, resolution),
     )
 
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
         template,

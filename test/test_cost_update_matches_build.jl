@@ -130,7 +130,7 @@ function _mbc_model(sys; initial_time, multistart = false)
 end
 
 _uc_model(sys; initial_time) = DecisionModel(
-    test_template_unit_commitment(CopperPlateNetworkModel), sys; name = "UC",
+    test_template_unit_commitment(CopperPlateNetwork), sys; name = "UC",
     store_variable_names = true, optimizer = HiGHS_optimizer_small_gap,
     initial_time = initial_time)
 
@@ -163,7 +163,7 @@ end
 
 function _plain_dispatch_model(sys; initial_time)
     template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     return DecisionModel(template, sys; name = "ED", store_variable_names = true,
@@ -334,7 +334,7 @@ end
 
 function _no_min_model(sys)
     template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer,

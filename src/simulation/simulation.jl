@@ -23,9 +23,9 @@ Construct the `Simulation` structure to run the sequence of decision and emulati
 # Example
 
 ```julia
-template_uc = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+template_uc = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
 set_device_model!(template_uc, ThermalStandard, ThermalBasicUnitCommitment)
-template_ed = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+template_ed = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
 set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
 my_decision_model_uc = DecisionModel(template_1, sys_uc, optimizer, name = "UC")
 my_decision_model_ed = DecisionModel(template_ed, sys_ed, optimizer, name = "ED")

@@ -53,7 +53,7 @@ function POM.construct_device!(
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
     ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
-    ::POM.NetworkModel{CopperPlateNetworkModel},
+    ::POM.NetworkModel{CopperPlateNetwork},
 )
     push!(PROBED_INITIAL_TIMES, IOM.get_initial_time(container))
     return
@@ -63,7 +63,7 @@ POM.construct_device!(
     ::PSY.System,
     ::IOM.ModelConstructStage,
     ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
-    ::POM.NetworkModel{CopperPlateNetworkModel},
+    ::POM.NetworkModel{CopperPlateNetwork},
 ) = nothing
 
 @testset "A rebuilt model builds at the step it solves" begin
@@ -111,14 +111,14 @@ function test_2_stage_decision_models_with_feedforwards(in_memory)
     set_network_model!(
         template_uc,
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
     set_network_model!(
         template_ed,
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
             use_slacks = true,
         ),
@@ -180,14 +180,14 @@ end
     set_network_model!(
         template_uc,
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
 
     template_ed = get_template_nomin_ed_simulation(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             # Added because of data issues
             use_slacks = true,
             duals = [CopperPlateBalanceConstraint],
@@ -281,7 +281,7 @@ end
 
 @testset "Test simulation with OnlineReserve" begin
     template_uc = get_template_basic_uc_simulation()
-    set_network_model!(template_uc, NetworkModel(PTDFNetworkModel; use_slacks = true))
+    set_network_model!(template_uc, NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_uc, DeviceModel(Line, StaticBranchUnbounded))
     # POM's `ServiceModel` keys all reserves of a type into ONE simulation-state entry
     # (a name axis inside the container, not one key per named reserve as PSI's old
@@ -302,7 +302,7 @@ end
         ),
     )
     template_ed =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_ed, DeviceModel(Line, StaticBranchUnbounded))
     set_service_model!(template_ed, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
     c_sys5_hy_uc = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
@@ -379,11 +379,11 @@ function test_3_stage_simulation_with_feedforwards(in_memory)
     PSY.transform_single_time_series!(sys_rts_rt, Hour(1), Hour(1))
 
     template_uc = get_template_standard_uc_simulation()
-    set_network_model!(template_uc, NetworkModel(CopperPlateNetworkModel))
+    set_network_model!(template_uc, NetworkModel(CopperPlateNetwork))
     template_ha = deepcopy(template_uc)
     # network slacks added because of data issues
     template_ed = get_thermal_dispatch_template_network(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
 
     models = SimulationModels(;
@@ -451,7 +451,7 @@ function test_2_stage_fix_value_feedforward(in_memory)
     set_device_model!(template_ed, ThermalStandard, ThermalBasicUnitCommitment)
     set_network_model!(
         template_ed,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     models = SimulationModels(;
         decision_models = [
@@ -529,7 +529,7 @@ function _fix_value_feedforward_simulation(
     set_device_model!(template_ed, ThermalStandard, ThermalBasicUnitCommitment)
     set_network_model!(
         template_ed,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     models = SimulationModels(;
         decision_models = [
@@ -598,7 +598,7 @@ end
     fuel_sys, _, _, fuel_windows = fuel_cost_time_series_system()
     fuel_cost = _single_model_simulation(
         DecisionModel(
-            test_template_unit_commitment(CopperPlateNetworkModel),
+            test_template_unit_commitment(CopperPlateNetwork),
             fuel_sys;
             name = "UC",
             optimizer = HiGHS_optimizer_small_gap,
@@ -813,12 +813,12 @@ function _three_stage_subset_simulation()
     template_uc = get_template_basic_uc_simulation()
     set_network_model!(
         template_uc,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     template_ed = get_template_nomin_ed_simulation()
     set_network_model!(
         template_ed,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     models = SimulationModels(;
         decision_models = [

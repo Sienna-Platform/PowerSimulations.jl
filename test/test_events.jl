@@ -3,7 +3,7 @@
 @testset "Hourly; uc basic; ed nomin; no ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -31,7 +31,7 @@ end
 @testset "Hourly; uc basic; ed basic; ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -64,7 +64,7 @@ end
 @testset "Hourly; uc standard; ed basic; ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T17:00:00"),
         outage_length = 3.0,
@@ -94,7 +94,7 @@ end
 @testset "5 min; uc basic; ed nomin; no ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -115,7 +115,7 @@ end
 @testset "5 min; uc basic; ed basic; ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -139,7 +139,7 @@ end
 @testset "5 min; uc standard; ed basic; ff" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T17:00:00"),
         outage_length = 3.0,
@@ -197,7 +197,7 @@ end
     # state must succeed with no event models attached at all.
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -226,7 +226,7 @@ end
 @testset "5 min emulator; no events attached; HDF store" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = DateTime("2024-01-01T18:00:00"),
         outage_length = 3.0,
@@ -250,7 +250,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = ThermalStandard,
@@ -287,7 +287,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = RenewableDispatch,
@@ -328,7 +328,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = RenewableDispatch,
@@ -365,7 +365,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = InterruptiblePowerLoad,
@@ -400,7 +400,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = PowerLoad,
@@ -420,7 +420,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = PowerLoad,
@@ -466,7 +466,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = PowerLoad,
@@ -486,7 +486,7 @@ end
     outage_timeseries = TimeArray(dates_ts, outage_data)
     res = run_fixed_forced_outage_sim_with_timeseries(;
         sys = build_system(PSITestSystems, "c_sys5_events"),
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_status_timeseries = outage_timeseries,
         device_type = RenewableDispatch,
@@ -528,7 +528,7 @@ end
 @testset "Reactive power formulation w/ outage" begin
     res = run_events_simulation(;
         sys_emulator = build_system(PSITestSystems, "c_sys5_events"),
-        networks = [PTDFNetworkModel, PTDFNetworkModel, ACPNetworkModel],
+        networks = [PTDFNetwork, PTDFNetwork, ACPNetwork],
         optimizers = [
             HiGHS_optimizer_small_gap,
             HiGHS_optimizer_small_gap,
@@ -586,7 +586,7 @@ function events_simulation(
 )
     templates = map(1:2) do _
         template = get_template_basic_uc_simulation()
-        set_network_model!(template, NetworkModel(CopperPlateNetworkModel))
+        set_network_model!(template, NetworkModel(CopperPlateNetwork))
         set_device_model!(template, Line, StaticBranch)
         set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
         template
@@ -612,7 +612,7 @@ function events_simulation(
     if isnothing(sys_em)
         models = SimulationModels(; decision_models = decision_models)
     else
-        template_em = get_template_nomin_ed_simulation(CopperPlateNetworkModel)
+        template_em = get_template_nomin_ed_simulation(CopperPlateNetwork)
         set_device_model!(template_em, Line, StaticBranch)
         models = SimulationModels(;
             decision_models = decision_models,
@@ -665,7 +665,7 @@ end
     )
     res = run_events_simulation(;
         sys_emulator = sys_em,
-        networks = repeat([CopperPlateNetworkModel], 3),
+        networks = repeat([CopperPlateNetwork], 3),
         optimizers = repeat([HiGHS_optimizer_small_gap], 3),
         outage_time = outage_time,
         outage_length = 3.0,

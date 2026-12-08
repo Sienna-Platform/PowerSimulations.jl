@@ -256,7 +256,7 @@ end
         ),
     )
     template_ed = get_template_basic_uc_simulation()
-    template_em = get_template_nomin_ed_simulation(CopperPlateNetworkModel)
+    template_em = get_template_nomin_ed_simulation(CopperPlateNetwork)
     for template in (template_uc, template_ed, template_em)
         set_device_model!(template, Line, StaticBranch)
     end
