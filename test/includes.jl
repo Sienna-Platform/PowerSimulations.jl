@@ -35,7 +35,6 @@ import InfrastructureSystems as IS
 
 const PFS = PowerFlows
 const PSB = PowerSystemCaseBuilder
-const ISOPT = IS.Optimization
 
 const BASE_DIR = string(dirname(dirname(pathof(PowerSimulations))))
 const DATA_DIR = joinpath(BASE_DIR, "test/test_data")

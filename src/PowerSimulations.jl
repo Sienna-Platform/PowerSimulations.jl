@@ -169,7 +169,6 @@ end
 
 ################################################################################
 const PSI = PowerSimulations
-const ISOPT = IS.Optimization
 const TS = TimeSeries
 
 function progress_meter_enabled()

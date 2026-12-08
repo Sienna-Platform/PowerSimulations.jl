@@ -684,7 +684,7 @@ function write_result!(
 )
     # TODO: This is a temporary fix.
     # Not sure why the special case for this dimension size is needed.
-    # It fails with the key = InfrastructureSystems.Optimization.ParameterKey{OnStatusParameter, ThermalStandard}("")
+    # It fails with the key = InfrastructureOptimizationModels.ParameterKey{OnStatusParameter, ThermalStandard}("")
     # The array size is 5 x 1
     if size(array, 2) == 1
         data = reshape(array.data, length(array.data))
