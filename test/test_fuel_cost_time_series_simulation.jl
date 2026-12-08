@@ -5,7 +5,7 @@
 @testset "FuelCostParameter time series updates across simulation steps" begin
     sys, thermal, fuel_cost_data, windows = fuel_cost_time_series_system()
 
-    template = test_template_unit_commitment(CopperPlateNetworkModel)
+    template = test_template_unit_commitment(CopperPlateNetwork)
     model = DecisionModel(
         template,
         sys;
@@ -102,7 +102,7 @@ end
             _add_unused_fuel_cost!(sys, unit)
 
             model = DecisionModel(
-                test_template_unit_commitment(CopperPlateNetworkModel),
+                test_template_unit_commitment(CopperPlateNetwork),
                 sys;
                 name = "UC",
                 optimizer = HiGHS_optimizer_small_gap,

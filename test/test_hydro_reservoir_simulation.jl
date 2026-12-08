@@ -1,13 +1,13 @@
 @testset "InitialReservoirVolume update between simulation steps" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_hy_turbine_head")
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
     reservoir_model = DeviceModel(
         HydroReservoir,
-        HydroWaterModelReservoir;
+        HydroReservoirWater;
         attributes = Dict("hydro_target" => false, "hydro_budget" => false),
     )
     set_device_model!(template, reservoir_model)
@@ -106,7 +106,7 @@ end
     hy = only(get_components(HydroDispatch, sys))
     set_ramp_limits!(hy, (up = 0.01u"SU/minute", down = 0.01u"SU/minute"))
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroDispatch, HydroDispatchRunOfRiver)
@@ -145,7 +145,7 @@ const _PUMP_GENERATION_COSTS = (1.0e4, 0.0)
         HydroGenerationCost(CostCurve(LinearCurve(cost)), 0.0),
     )
 
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(

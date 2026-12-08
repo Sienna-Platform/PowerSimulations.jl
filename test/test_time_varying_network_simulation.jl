@@ -98,7 +98,7 @@ function _static_reference_system(out::Bool)
     return sys
 end
 
-_island_template() = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+_island_template() = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
 
 function _solve_static_window(window_start, out::Bool)
     model = DecisionModel(
@@ -260,10 +260,10 @@ function _run_two_resolutions(uc_line, ed_line)
         _ed_pattern)
 
     template_uc = get_template_basic_uc_simulation()
-    set_network_model!(template_uc, NetworkModel(PTDFNetworkModel; use_slacks = true))
+    set_network_model!(template_uc, NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_uc, Line, StaticBranch)
     template_ed =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_ed, Line, StaticBranch)
     models = SimulationModels(;
         decision_models = [
@@ -616,7 +616,7 @@ end
     uc_template = get_template_basic_uc_simulation()
     set_network_model!(
         uc_template,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     sim, status, _ = _run_planned_and_forced(
         ("D1", "D2", "EM");
@@ -707,7 +707,7 @@ function _islanding_contingency_system()
 end
 
 function _security_constrained_template()
-    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetworkModel))
+    template = get_thermal_dispatch_template_network(NetworkModel(PTDFNetwork))
     set_device_model!(template, Line, SecurityConstrainedStaticBranch)
     return template
 end

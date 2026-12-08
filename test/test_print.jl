@@ -23,14 +23,14 @@ end
     template_ed = get_template_nomin_ed_simulation()
     set_device_model!(template_ed, InterruptiblePowerLoad, StaticPowerLoad)
     set_network_model!(template_uc, NetworkModel(
-        CopperPlateNetworkModel,
+        CopperPlateNetwork,
         # MILP "duals" not supported with free solvers
         # duals = [CopperPlateBalanceConstraint],
     ))
     set_network_model!(
         template_ed,
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
             use_slacks = true,
         ),

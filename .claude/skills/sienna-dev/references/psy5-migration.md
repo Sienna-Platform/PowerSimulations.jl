@@ -8,7 +8,7 @@ solver design, PSB cache semantics) — that transfers. The *API and package* fa
 |---|---|
 | PowerSimulations.jl (PSI) | operations layer split into IOM (domain-neutral core) + POM (power formulations); simulation orchestration lives in psy6 PSI (branch `psy6`, layer 4, on IOM + POM) |
 | `set_units_base_system!` stateful global units | explicit-unit getters/setters (`get_x(c, u"SU")`, tagged setters). In PSY the three stateful entry points (`with_units_base`, `set_units_base_system!`, `get_units_base`) do not exist |
-| `PM.AbstractPowerModel` / PowerModels re-exports | POM-native `*NetworkModel` structs in `core/network_formulations.jl`, built directly against JuMP with no PowerModels.jl dependency |
+| `PM.AbstractPowerModel` / PowerModels re-exports | POM-native `*Network` structs in `core/network_formulations.jl`, built directly against JuMP with no PowerModels.jl dependency |
 | PSY `src/parsers/` (Matpower/PSSE/tabular) | PowerFlowFileParser.jl (raw files) and PowerTableDataParser.jl (tabular). Do not re-add parsing to PSY |
 | `OptimizationProblemResults`, `RunStatus.SUCCESSFULLY_FINISHED` | `IOM.OptimizationProblemOutputs`, `RunStatus.SUCCESSFULLY_FINALIZED` |
 | "never modify PSI `src/core/optimization_container.jl`" | same rule, now IOM `src/core/optimization_container.jl` |

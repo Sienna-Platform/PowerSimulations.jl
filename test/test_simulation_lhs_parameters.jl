@@ -32,7 +32,7 @@ end
 
 function _lhs_storage_template()
     template = PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
