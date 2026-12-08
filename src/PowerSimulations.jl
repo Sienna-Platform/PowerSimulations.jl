@@ -87,7 +87,7 @@ import InfrastructureOptimizationModels:
     get_log_file, get_initial_conditions_file,
     register_recorders!, unregister_recorders!, configure_logging, get_current_timestamp,
     set_simulation_number!, get_sequence_uuid, set_sequence_uuid!,
-    cost_function_unsynch, update_objective_function!, reset_optimization_model!,
+    cost_function_unsynch, update_objective_function!,
     CONTAINER_KEY_EMPTY_META
 import InfrastructureOptimizationModels:
     ModelStoreParams, OptimizationContainerMetadata, get_horizon_count,
@@ -169,7 +169,6 @@ end
 
 ################################################################################
 const PSI = PowerSimulations
-const ISOPT = IS.Optimization
 const TS = TimeSeries
 
 function progress_meter_enabled()
