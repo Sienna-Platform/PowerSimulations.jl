@@ -111,14 +111,14 @@ import InfrastructureOptimizationModels:
     get_time_series_name, _get_ts_uuid, _set_param_value_at!,
     ValidDataParamEltypes, TimeSeriesAttributes, VariableValueAttributes,
     CostFunctionAttributes, EventParametersAttributes, NoAttributes,
-    get_time_series_window, get_time_series_reader!
+    get_time_series_reader!, _window_steps
 import InfrastructureOptimizationModels:
     LOG_GROUP_SIMULATION_STORE, get_variables, get_parameters,
     get_duals, get_expressions, get_aux_variables, get_time_steps, find_timestamp_index,
     to_matrix, get_column_names_from_axis_array, should_write_resulting_value,
     convert_output_to_natural_units, deserialize_key,
     get_deterministic_time_series_type,
-    to_outputs_dataframe, _read_outputs, get_time_series_values!, export_optimizer_stats,
+    to_outputs_dataframe, _read_outputs, export_optimizer_stats,
     export_output, export_realized_outputs
 import InfrastructureOptimizationModels:
     ABSOLUTE_TOLERANCE, AbstractAffectFeedforward, calculate_parameter_values,
