@@ -335,9 +335,9 @@ function handle_variable_cost_parameter(
 }
     is_time_variant(get_parameter_field(T, op_cost)) || return
     ts_name = _cost_ts_name(param, component, op_cost)
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -347,8 +347,8 @@ function handle_variable_cost_parameter(
     return
 end
 
-# Function barrier: `raw_values` comes back from the time-series read abstractly typed, so the
-# per-step loop is specialized here on its concrete runtime element type.
+# Function barrier: `raw_values` comes back from the reader abstractly typed, so the per-step
+# loop is specialized here on its concrete runtime element type.
 function _update_scalar_cost_values!(
     param::T,
     raw_values,
@@ -384,9 +384,9 @@ function handle_variable_cost_parameter(
     ts_name = _cost_ts_name(param, component, op_cost)
     power_units = IS.get_power_units(offer_curve)
     formulation = IOM.get_formulation(get_model(get_template(model), typeof(component)))
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -431,9 +431,9 @@ function handle_variable_cost_parameter(
     ts_key = IS.get_time_series_key(PSY.get_value_curve(offer_curve))
     ts_name = _ts_name_from_key(component, ts_key)
     power_units = IS.get_power_units(offer_curve)
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -563,9 +563,9 @@ function handle_variable_cost_parameter(
     )
     device_model = get_model(get_template(model), typeof(component))
     ts_name = IOM.get_time_series_names(device_model)[FuelCostParameter]
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -575,8 +575,8 @@ function handle_variable_cost_parameter(
     return
 end
 
-# Function barrier: `raw_values` comes back from the time-series read abstractly typed, so the
-# per-step loop is specialized here on its concrete runtime element type.
+# Function barrier: `raw_values` comes back from the reader abstractly typed, so the per-step
+# loop is specialized here on its concrete runtime element type.
 function _update_fuel_cost_values!(raw_values, parameter_array, name)
     for (t, value) in enumerate(raw_values)
         _set_param_value!(parameter_array, value, name, t)

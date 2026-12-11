@@ -111,7 +111,7 @@ end
         "factors",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(24)),
-    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    ) in keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 # Adds a 48-hour "factors" series whose steps have the shape of `value_axes`, and returns the
@@ -155,7 +155,7 @@ end
         "factors",
         Dates.Millisecond(Hour(1)),
         IOM.get_interval(IOM.get_settings(model)),
-    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    ) in keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 # Gives the Bus4 load the same forecast array as the Bus2 load, so the two share one
@@ -246,7 +246,7 @@ end
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(1)),
     ) in
-          keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+          keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 @testset "Parameters sharing a series name refresh together between solves" begin
@@ -293,7 +293,9 @@ end
     end
     # Both parameters refresh in the batch, served by one reader.
     @test PSI._refresh_reader_parameters!(model) == Set(param_keys)
-    @test collect(keys(IOM.get_time_series_readers(IOM.get_internal(model)))) ==
+    @test collect(
+        keys(IOM.get_time_series_readers(IOM.get_optimization_container(model))),
+    ) ==
           [(
         PSY.Deterministic,
         "max_active_power",
