@@ -531,10 +531,10 @@ function _update_piecewise_cost_rows!(
     return
 end
 
-# A `FuelCurve`'s time-varying fuel cost lives in `fuel_cost_time_series` (mutually
-# exclusive with the fixed `fuel_cost` field); a plain `CostCurve` has no fuel cost at all.
-_has_time_variant_fuel_cost(fuel_curve::PSY.FuelCurve) =
-    is_time_variant(PSY.get_fuel_cost_time_series(fuel_curve))
+# An `EnergyInputCurve`'s time-varying fuel cost lives in `energy_input_cost_time_series` (mutually
+# exclusive with the fixed `energy_input_cost` field); a plain `CostCurve` has no fuel cost at all.
+_has_time_variant_fuel_cost(energy_input_curve::PSY.EnergyInputCurve) =
+    is_time_variant(PSY.get_energy_input_cost_time_series(energy_input_curve))
 _has_time_variant_fuel_cost(::PSY.CostCurve) = false
 _has_time_variant_fuel_cost(cost::PSY.ThermalGenerationCost) =
     _has_time_variant_fuel_cost(PSY.get_variable_operation_cost(cost))
@@ -553,8 +553,8 @@ function handle_variable_cost_parameter(
     horizon,
     ts_type,
 )
-    fuel_curve = PSY.get_variable_operation_cost(op_cost)
-    _has_time_variant_fuel_cost(fuel_curve) || return
+    energy_input_curve = PSY.get_variable_operation_cost(op_cost)
+    _has_time_variant_fuel_cost(energy_input_curve) || return
     # No formulation sets uses_compact_power=true on a FuelCostParameter's attributes today;
     # error loudly rather than silently resolving to an undefined conversion if that changes.
     IOM.get_uses_compact_power(attributes) && error(
@@ -680,10 +680,10 @@ function _rewrite_variant_costs!(
         for d in _built_components(container, FuelCostParameter, T, system)
             op_cost = PSY.get_operation_cost(d)
             _has_time_variant_fuel_cost(op_cost) || continue
-            fuel_curve = PSY.get_variable_operation_cost(op_cost)
+            energy_input_curve = PSY.get_variable_operation_cost(op_cost)
             IOM._add_time_varying_fuel_variable_cost!(
                 container, ActivePowerVariable, d,
-                PSY.get_fuel_cost_time_series(fuel_curve))
+                PSY.get_energy_input_cost_time_series(energy_input_curve))
         end
     end
     return

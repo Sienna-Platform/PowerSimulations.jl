@@ -1,5 +1,5 @@
 # Regression test for the FuelCostParameter time-series update path
-# (src/parameters/update_cost_parameters.jl): a thermal unit whose FuelCurve carries a
+# (src/parameters/update_cost_parameters.jl): a thermal unit whose EnergyInputCurve carries a
 # time-varying fuel cost must get a fresh FuelCostParameter read every simulation step, not
 # a value frozen at build time.
 @testset "FuelCostParameter time series updates across simulation steps" begin
@@ -65,7 +65,7 @@ end
 function _unused_fuel_cost_operation_cost(unit::PSY.ThermalStandard, kind::Symbol)
     kind == :market_bid || return PSY.ThermalGenerationCost(;
         variable_operation_cost = if kind == :static_fuel
-            PSY.FuelCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0)
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0, u"USD" / PSY.MMBtu)
         else
             PSY.CostCurve(PSY.LinearCurve(15.0))
         end,
