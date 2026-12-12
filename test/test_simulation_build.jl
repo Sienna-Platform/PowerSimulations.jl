@@ -694,8 +694,7 @@ end
                 variable_operation_cost = EnergyInputCurve(
                     LinearCurve(0.0, 5.0),
                     PSY.MMBtu,
-                    3.0,
-                ),
+                    3.0, u"USD" / PSY.MMBtu),
                 fixed = get_fixed(cost),
                 start_up = get_start_up(cost),
                 shut_down = get_shut_down(cost),

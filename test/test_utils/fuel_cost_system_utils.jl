@@ -31,8 +31,7 @@ function add_fuel_cost_time_series!(sys::PSY.System, thermal::PSY.ThermalStandar
             variable_operation_cost = PSY.EnergyInputCurve(
                 PSY.LinearCurve(0.0, 5.0),
                 PSY.MMBtu,
-                fuel_key,
-            ),
+                fuel_key, u"USD" / PSY.MMBtu),
             fixed = PSY.get_fixed(old_cost),
             start_up = PSY.get_start_up(old_cost),
             shut_down = PSY.get_shut_down(old_cost),
