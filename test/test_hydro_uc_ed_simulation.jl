@@ -144,7 +144,7 @@ end
     @test isapprox(IOM.get_condition(ic), power[47] / base_power; atol = 1e-6)
 end
 
-@testset "ReservoirLimitFeedforward from the UC power bounds the ED hydro energy" begin
+@testset "EnergyLimitFeedforward from the UC power bounds the ED hydro energy" begin
     sys_uc = PSB.build_system(PSITestSystems, "c_sys5_hy_uc")
     sys_ed = PSB.build_system(PSITestSystems, "c_sys5_hy_ed")
     @test PSY.get_forecast_horizon(sys_ed) == Hour(1)
@@ -164,7 +164,7 @@ end
                 source = OnVariable,
                 affected_values = [ActivePowerVariable],
             ),
-            ReservoirLimitFeedforward(;
+            EnergyLimitFeedforward(;
                 component_type = HydroTurbine,
                 source = ActivePowerVariable,
                 affected_values = [ActivePowerVariable],
@@ -203,7 +203,7 @@ end
     limit =
         read_realized_parameter(
             ed_results,
-            "ReservoirLimitParameter__HydroTurbine";
+            "EnergyLimitParameter__HydroTurbine";
             wide...,
         )
     names = PSY.get_name.(get_components(HydroTurbine, sys_ed))
