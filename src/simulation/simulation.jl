@@ -1391,7 +1391,7 @@ function _system_document_json(sys::PSY.System)
         empty(rows.time_series_associations),
     )
     doc = PSY.to_openapi(sys; store_rows = no_time_series)
-    return JSON3.write(PSY.PC.document_tree(doc))
+    return JSON.json(PSY.PC.document_tree(doc))
 end
 =#
 
@@ -1404,7 +1404,7 @@ _status_file_path(results_dir::AbstractString) = joinpath(results_dir, "status.j
 function serialize_status(status::RunStatus.Value, results_dir::AbstractString)
     data = Dict("run_status" => string(status))
     open(_status_file_path(results_dir), "w") do io
-        JSON3.write(io, data)
+        JSON.json(io, data)
     end
 
     return
@@ -1440,7 +1440,7 @@ function deserialize_status(results_path::AbstractString)
     end
 
     data = open(filename, "r") do io
-        JSON3.read(io, Dict)
+        JSON.parse(io)
     end
 
     return get_enum_value(RunStatus.Value, data["run_status"])

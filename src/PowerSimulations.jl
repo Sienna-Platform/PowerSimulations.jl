@@ -55,7 +55,7 @@ import Serialization
 import JuMP
 import JuMP: optimizer_with_attributes
 import JuMP.Containers: DenseAxisArray, SparseAxisArray
-import JSON3
+import JSON
 import PowerSystems as PSY
 import PowerSystems: @u_str, PerUnit
 import InfrastructureSystems as IS

@@ -34,7 +34,7 @@ end
 function SimulationPartitionResults(path::AbstractString)
     config_file = joinpath(path, "simulation_partitions", "config.json")
     config = open(config_file, "r") do io
-        JSON3.read(io, Dict)
+        JSON.parse(io; dicttype = Dict{String, Any})
     end
     partitions = IS.deserialize(SimulationPartitions, config)
     return SimulationPartitionResults(path, basename(path), partitions)
