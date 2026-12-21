@@ -19,7 +19,7 @@
             PSB.natural_units("apparent_power", "MVA")...))
 
     template =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(
         template,
         DeviceModel(Line, StaticBranch;

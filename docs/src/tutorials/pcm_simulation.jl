@@ -73,7 +73,7 @@ sys_RT = build_system(PSITestSystems, "c_sys5_ed")
 # First, we define a unit commitment template for the day ahead problem, using
 # `ThermalStandardUnitCommitment` for the thermal generators.
 
-template_uc = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+template_uc = PowerOperationsProblemTemplate(CopperPlateNetwork)
 set_device_model!(template_uc, ThermalStandard, ThermalStandardUnitCommitment)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, RenewableNonDispatch, FixedOutput)
@@ -91,7 +91,7 @@ set_service_model!(template_uc, OnlineReserve{ReserveDown}, RangeReserve)
 # `ThermalBasicDispatch` for the thermal generators and a PTDF network model with slacks:
 
 template_ed = PowerOperationsProblemTemplate(
-    NetworkModel(PTDFNetworkModel; use_slacks = true),
+    NetworkModel(PTDFNetwork; use_slacks = true),
 )
 set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
 set_device_model!(template_ed, RenewableDispatch, RenewableFullDispatch)

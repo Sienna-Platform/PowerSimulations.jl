@@ -722,7 +722,7 @@ end
     horizon_count = IS.get_horizon_count(forecast)
 
     function _template(formulation)
-        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
         set_formulations!(template, sys, FormulationDict(ThermalStandard => formulation))
         return template
     end
@@ -1004,7 +1004,7 @@ for reservation in (false, true)
             device_to_formulation = FormulationDict(
                 Source => DeviceModel(
                     Source,
-                    ImportExportSourceModel;
+                    ImportExportSourceDispatch;
                     attributes = Dict("reservation" => reservation),
                 ),
             ),
