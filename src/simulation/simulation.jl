@@ -877,6 +877,7 @@ function _update_system_state!(sim::Simulation, model_name::Symbol)
             update_system_state!(system_state, key, decision_state, update_timestamp)
         end
     end
+    _record_system_state_models!(sim_state)
 
     IS.@record :execution StateUpdateEvent(simulation_time, model_name, "SystemState")
     return
@@ -905,6 +906,7 @@ function _update_simulation_state!(sim::Simulation, model::EmulationModel)
     # Order of these operations matters. Do not reverse.
     # This will update the state with the results of the store first and then fill
     # the remaning values with the decision state.
+    _record_solved_model!(get_simulation_state(sim), get_name(model))
     _update_system_state!(sim, model)
     _update_system_state!(sim, get_name(model))
     return
@@ -915,6 +917,7 @@ function _update_simulation_state!(sim::Simulation, model::DecisionModel)
     _update_simulation_state_parameters!(sim, model)
     _update_simulation_state_others!(sim, model)
     model_name = get_name(model)
+    _record_solved_model!(get_simulation_state(sim), model_name)
     simulation_time = get_current_time(sim)
     IS.@record :execution StateUpdateEvent(simulation_time, model_name, "DecisionState")
     return
@@ -1303,14 +1306,17 @@ function _execute!(
                     # See https://github.com/Sienna-Platform/PowerSimulations.jl/pull/793#discussion_r761545526
                     # for reference
                     # A released model loses its JuMP model, so it skips the warm start.
+                    # A failed solve can have NaN values, so the model keeps the start
+                    # values of its last successful solve.
                     last_execution =
                         step == steps && ix == findlast(==(model_number), execution_order)
-                    if status == RunStatus.SUCCESSFULLY_FINALIZED &&
-                       IOM.get_release_model(model) &&
-                       (last_execution || get_rebuild_model(model))
-                        _release_solved_model!(model, last_execution)
-                    elseif warm_start_enabled(model)
-                        _apply_warm_start!(model)
+                    if status == RunStatus.SUCCESSFULLY_FINALIZED
+                        if IOM.get_release_model(model) &&
+                           (last_execution || get_rebuild_model(model))
+                            _release_solved_model!(model, last_execution)
+                        elseif warm_start_enabled(model)
+                            _apply_warm_start!(model)
+                        end
                     end
                 end #execution problem timer
             catch

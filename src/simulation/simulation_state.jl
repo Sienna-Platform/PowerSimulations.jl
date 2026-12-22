@@ -4,6 +4,10 @@ struct SimulationState
     allow_different_components::Base.RefValue{Bool}
     decision_states::DatasetContainer{InMemoryDataset}
     system_states::DatasetContainer{InMemoryDataset}
+    # Models with a successful solve in the decision states
+    solved_models::Set{Symbol}
+    # Models with a successful solve in the system states
+    system_state_models::Set{Symbol}
 end
 
 function SimulationState()
@@ -13,6 +17,8 @@ function SimulationState()
         Ref(false),
         DatasetContainer{InMemoryDataset}(),
         DatasetContainer{InMemoryDataset}(),
+        Set{Symbol}(),
+        Set{Symbol}(),
     )
 end
 
@@ -21,6 +27,8 @@ get_last_decision_model(s::SimulationState) = s.last_decision_model[]
 get_allow_different_components(s::SimulationState) = s.allow_different_components[]
 get_decision_states(s::SimulationState) = s.decision_states
 get_system_states(s::SimulationState) = s.system_states
+_in_system_states(s::SimulationState, model_name::Symbol) =
+    model_name in s.system_state_models
 
 # Not to be used in hot loops
 function get_system_states_resolution(s::SimulationState)
@@ -38,6 +46,16 @@ end
 
 function set_last_decision_model!(s::SimulationState, val::Symbol)
     s.last_decision_model[] = val
+    return
+end
+
+function _record_solved_model!(s::SimulationState, model_name::Symbol)
+    push!(s.solved_models, model_name)
+    return
+end
+
+function _record_system_state_models!(s::SimulationState)
+    union!(s.system_state_models, s.solved_models)
     return
 end
 

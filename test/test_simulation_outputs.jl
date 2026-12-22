@@ -321,6 +321,104 @@ end
     @test occursin("Failure Allowed", log)
 end
 
+# Four 12-hour windows of `c_sys5_events`, with every load multiplied by 100 in
+# `failing_hours`, so the solves of those windows have no solution.
+function _failing_hours_system(failing_hours)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_events"))
+    name = "max_active_power"
+    for load in collect(get_components(PowerLoad, sys))
+        ts = get_time_series(SingleTimeSeries, load, name)
+        data = get_data(ts)
+        load_values = copy(TimeSeries.values(data))
+        load_values[failing_hours] .*= 100.0
+        scaled = SingleTimeSeries(
+            ts,
+            TimeSeries.TimeArray(TimeSeries.timestamp(data), load_values),
+        )
+        remove_time_series!(sys, SingleTimeSeries, load, name)
+        add_time_series!(sys, load, scaled)
+    end
+    transform_single_time_series!(sys, Hour(12), Hour(12))
+    return sys
+end
+
+function _allow_fails_model(name, template, failing_hours)
+    return DecisionModel(
+        template,
+        _failing_hours_system(failing_hours);
+        name = name,
+        optimizer = HiGHS_optimizer,
+        initialize_model = false,
+        allow_fails = true,
+    )
+end
+
+function _test_run_with_failures(models, expected_statuses)
+    simulation_models = SimulationModels(models)
+    sim = Simulation(;
+        name = "allow_fails",
+        steps = 4,
+        models = simulation_models,
+        sequence = SimulationSequence(;
+            models = simulation_models,
+            ini_cond_chronology = InterProblemChronology(),
+        ),
+        simulation_folder = mktempdir(),
+    )
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    reader = IS.open_outputs_reader(get_outputs_folder(sim))
+    entries = IS.get_models(IS.get_document(reader))
+    @test length(entries) == length(expected_statuses)
+    for entry in entries, d in IS.get_datasets(entry)
+        name = IS.get_name(entry)
+        @test IS.read_part_status(reader, name, IS.get_name(d)) == expected_statuses[name]
+    end
+    return
+end
+
+const _NO_HOURS = 1:0
+const _FIRST_SKIPPED =
+    [
+        IS.PartStatus.SKIPPED,
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.WRITTEN,
+    ]
+const _SECOND_SKIPPED =
+    [
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.SKIPPED,
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.WRITTEN,
+    ]
+
+@testset "A unit commitment run continues after a failed middle solve" begin
+    uc = _allow_fails_model("UC", get_template_basic_uc_simulation(), 13:24)
+    @test IOM.warm_start_enabled(uc)
+    _test_run_with_failures([uc], Dict("UC" => _SECOND_SKIPPED))
+end
+
+@testset "A unit commitment run continues after a failed first solve" begin
+    uc = _allow_fails_model("UC", get_template_basic_uc_simulation(), 1:12)
+    _test_run_with_failures([uc], Dict("UC" => _FIRST_SKIPPED))
+end
+
+# The system state takes values only when the last model of the sequence solves, and then
+# holds none for a model that failed. The unit commitment cannot read either state.
+@testset "A failed first solve of one model leaves the other model running" begin
+    for (uc_hours, ed_hours, uc_statuses, ed_statuses) in (
+        (1:12, _NO_HOURS, _FIRST_SKIPPED, _written(4)),
+        (_NO_HOURS, 1:12, _written(4), _FIRST_SKIPPED),
+    )
+        models = [
+            _allow_fails_model("UC", get_template_basic_uc_simulation(), uc_hours),
+            _allow_fails_model("ED", get_template_nomin_ed_simulation(), ed_hours),
+        ]
+        _test_run_with_failures(models, Dict("UC" => uc_statuses, "ED" => ed_statuses))
+    end
+end
+
 @testset "A failed write aborts the run and keeps what was flushed" begin
     sim = _ed_simulation(mktempdir())
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT

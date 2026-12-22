@@ -3,6 +3,9 @@ function IOM.update_initial_conditions!(
     state::SimulationState,
     ::InterProblemChronology,
 )
+    # Until a successful solve of the model reaches the system states, they hold no value
+    # for its initial conditions, and the model keeps those of its build.
+    _in_system_states(state, get_name(model)) || return
     for key in keys(get_initial_conditions(model))
         IOM.update_initial_conditions!(model, key, state)
     end

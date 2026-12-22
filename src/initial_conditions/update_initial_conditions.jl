@@ -3,9 +3,6 @@ function _update_initial_conditions!(
     key::InitialConditionKey{T, U},
     source, # Store or State are used in simulations by default
 ) where {T <: InitialConditionType, U <: PSY.Component}
-    if get_execution_count(model) < 1
-        return
-    end
     container = get_optimization_container(model)
     model_resolution = get_resolution(get_store_params(model))
     ini_conditions_vector = get_initial_condition(container, key)
