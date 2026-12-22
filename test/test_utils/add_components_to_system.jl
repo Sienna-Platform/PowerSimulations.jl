@@ -4,19 +4,19 @@ function get_copied_line(
     copied_line = Line(;
         name = PSY.get_name(line) * "_copy",
         available = PSY.get_available(line),
-        active_power_flow = PSY.get_active_power_flow(line),
-        reactive_power_flow = PSY.get_reactive_power_flow(line),
         arc = PSY.get_arc(line),
-        r = PSY.get_r(line),
-        x = PSY.get_x(line),
-        b = PSY.get_b(line),
-        rating = PSY.get_rating(line),
+        r = PSY.get_r(line, u"CU"),
+        x = PSY.get_x(line, u"CU"),
+        b = PSY.get_b(line, u"CU"),
+        rating = PSY.get_rating(line, u"CU"),
         angle_limits = PSY.get_angle_limits(line),
-        rating_b = PSY.get_rating_b(line),
-        rating_c = PSY.get_rating_c(line),
-        g = PSY.get_g(line),
+        rating_b = PSY.get_rating_b(line, u"CU"),
+        rating_c = PSY.get_rating_c(line, u"CU"),
+        g = PSY.get_g(line, u"CU"),
         services = PSY.get_services(line),
+        base_power = PSY._get_base_power(line),
         ext = PSY.get_ext(line),
+        input_basis = u"CU",
     )
     return copied_line
 end
@@ -63,28 +63,28 @@ function add_equivalent_ac_transmission_with_series_parallel_circuits!(
     set_arc!(ac_transmission, arc1)
 
     #make Parallel circuits
-    original_rating = PSY.get_rating(ac_transmission)
-    original_r = PSY.get_r(ac_transmission)
-    original_x = PSY.get_x(ac_transmission)
-    rating_new_parallel = PSY.get_rating(ac_transmission) / 2
-    new_r_parallel = PSY.get_r(ac_transmission) * 2
-    new_x_parallel = PSY.get_x(ac_transmission) * 2
+    original_rating = PSY.get_rating(ac_transmission, u"CU")
+    original_r = PSY.get_r(ac_transmission, u"CU")
+    original_x = PSY.get_x(ac_transmission, u"CU")
+    rating_new_parallel = original_rating / 2
+    new_r_parallel = original_r * 2
+    new_x_parallel = original_x * 2
     ac_transmission_copy_parallel = get_copied_line(ac_transmission)
     ac_transmission_copy_series = get_copied_line(ac_transmission_copy_parallel)
 
-    set_rating!(ac_transmission, rating_new_parallel)
-    set_rating!(ac_transmission_copy_parallel, rating_new_parallel)
-    set_r!(ac_transmission, original_r)
-    set_r!(ac_transmission_copy_parallel, new_r_parallel)
-    set_x!(ac_transmission, new_x_parallel)
-    set_x!(ac_transmission_copy_parallel, new_x_parallel)
+    set_rating!(ac_transmission, rating_new_parallel * u"CU")
+    set_rating!(ac_transmission_copy_parallel, rating_new_parallel * u"CU")
+    set_r!(ac_transmission, original_r * u"CU")
+    set_r!(ac_transmission_copy_parallel, new_r_parallel * u"CU")
+    set_x!(ac_transmission, new_x_parallel * u"CU")
+    set_x!(ac_transmission_copy_parallel, new_x_parallel * u"CU")
     add_component!(sys, ac_transmission_copy_parallel)
 
     #Add new series Line with same parameters
     set_arc!(ac_transmission_copy_series, arc2)
     add_component!(sys, ac_transmission_copy_series)
-    set_x!(ac_transmission_copy_series, 1e-9)
-    set_r!(ac_transmission_copy_series, 1e-9)
+    set_x!(ac_transmission_copy_series, 1e-9 * u"CU")
+    set_r!(ac_transmission_copy_series, 1e-9 * u"CU")
 end
 
 function add_equivalent_ac_transmission_with_parallel_circuits!(
@@ -92,18 +92,18 @@ function add_equivalent_ac_transmission_with_parallel_circuits!(
     ac_transmission::PSY.Line,
     ::Type{T},
 ) where {T <: PSY.Line}
-    rating_new = PSY.get_rating(ac_transmission) / 2
-    x_new = PSY.get_x(ac_transmission) * 2
-    r_new = PSY.get_r(ac_transmission) * 2
+    rating_new = PSY.get_rating(ac_transmission, u"CU") / 2
+    x_new = PSY.get_x(ac_transmission, u"CU") * 2
+    r_new = PSY.get_r(ac_transmission, u"CU") * 2
     ac_transmission_copy_parallel = get_copied_line(ac_transmission)
 
     #Set ratings the half so the case remains equivalent to the original
-    set_rating!(ac_transmission, rating_new)
-    set_rating!(ac_transmission_copy_parallel, rating_new)
-    set_x!(ac_transmission, x_new)
-    set_x!(ac_transmission_copy_parallel, x_new)
-    set_r!(ac_transmission, r_new)
-    set_r!(ac_transmission_copy_parallel, r_new)
+    set_rating!(ac_transmission, rating_new * u"CU")
+    set_rating!(ac_transmission_copy_parallel, rating_new * u"CU")
+    set_x!(ac_transmission, x_new * u"CU")
+    set_x!(ac_transmission_copy_parallel, x_new * u"CU")
+    set_r!(ac_transmission, r_new * u"CU")
+    set_r!(ac_transmission_copy_parallel, r_new * u"CU")
     add_component!(sys, ac_transmission_copy_parallel)
 end
 
