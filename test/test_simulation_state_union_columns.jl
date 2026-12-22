@@ -1,10 +1,20 @@
 # Parameters written to the simulation state whose columns differ between models. Each model
 # fills them for the loads named in its device model, with a value that identifies the model.
-# Non-empty "segments" give the parameters a second axis between the loads and time.
-struct UnionColumnsParameter <: IOM.ParameterType end
-IOM.should_write_resulting_value(::Type{UnionColumnsParameter}) = true
+# Non-empty "segments" give the parameters a second axis between the loads and time, which
+# `SegmentedColumnsParameter` declares.
+abstract type AbstractColumnsParameter <: IOM.ParameterType end
+struct UnionColumnsParameter <: AbstractColumnsParameter end
+struct SegmentedColumnsParameter <: AbstractColumnsParameter end
+IOM.should_write_resulting_value(::Type{<:AbstractColumnsParameter}) = true
+IOM.output_unit_system(::Type{<:AbstractColumnsParameter}) = IS.NU
+IOM.quantity_kind(::Type{<:AbstractColumnsParameter}) = "Dimensionless"
+IOM.natural_units(::Type{<:AbstractColumnsParameter}) = "1"
+IOM.output_value_factor(::Type{<:AbstractColumnsParameter}) = 1.0
 
 const UNION_KEY = IOM.ParameterKey{UnionColumnsParameter, PowerLoad}("")
+const SEGMENTED_KEY = IOM.ParameterKey{SegmentedColumnsParameter, PowerLoad}("")
+IOM.output_index(::typeof(SEGMENTED_KEY)) =
+    IOM.OutputIndex((PowerLoad, IOM.LabelPosition("segment")), 3)
 
 struct UnionColumnsProbe <: POM.AbstractLoadFormulation end
 POM.get_default_time_series_names(::Type{PowerLoad}, ::Type{UnionColumnsProbe}) =
@@ -373,8 +383,8 @@ end
     segments = ["1", "2"]
     function build_3d(ed_columns)
         models = _union_columns_models(;
-            uc = ([UnionColumnsParameter], ["Bus2", "Bus3"], 1.0, segments),
-            ed = ([UnionColumnsParameter], ed_columns, 2.0, segments),
+            uc = ([SegmentedColumnsParameter], ["Bus2", "Bus3"], 1.0, segments),
+            ed = ([SegmentedColumnsParameter], ed_columns, 2.0, segments),
         )
         sequence =
             SimulationSequence(; models, ini_cond_chronology = InterProblemChronology())
@@ -390,5 +400,5 @@ end
     err = build_3d(["Bus2"])
     @test err isa IS.ConflictingInputsError
     msg = sprint(showerror, err)
-    @test occursin(IOM.encode_key_as_string(UNION_KEY), msg) && occursin("Bus3", msg)
+    @test occursin(IOM.encode_key_as_string(SEGMENTED_KEY), msg) && occursin("Bus3", msg)
 end

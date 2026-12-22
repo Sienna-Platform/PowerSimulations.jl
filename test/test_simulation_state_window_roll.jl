@@ -3,6 +3,10 @@
 # after the state window starts a new step.
 struct WindowRollParameter <: IOM.ParameterType end
 IOM.should_write_resulting_value(::Type{WindowRollParameter}) = true
+IOM.output_unit_system(::Type{WindowRollParameter}) = IS.NU
+IOM.quantity_kind(::Type{WindowRollParameter}) = "Dimensionless"
+IOM.natural_units(::Type{WindowRollParameter}) = "1"
+IOM.output_value_factor(::Type{WindowRollParameter}) = 1.0
 
 const WINDOW_ROLL_KEY = IOM.ParameterKey{WindowRollParameter, PowerLoad}("")
 const WINDOW_ROLL_T0 = DateTime("2024-01-01T00:00:00")

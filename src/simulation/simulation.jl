@@ -691,6 +691,10 @@ function _build!(
     end
     _check_state_sources(sim)
 
+    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Describe Outputs" begin
+        _describe_simulation_outputs!(sim)
+    end
+
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Initialize Problem Storage" begin
         open_store(HdfSimulationStore, get_store_dir(sim), "w") do store
             set_simulation_store!(sim, store)

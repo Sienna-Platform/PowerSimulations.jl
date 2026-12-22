@@ -8,6 +8,7 @@ mutable struct SimulationInternal
     results_dir::String
     partitions_dir::String
     outputs_dir::String
+    outputs_descriptions::OrderedDict{Symbol, IOM.ModelOutputsDescription}
     run_count::OrderedDict{Int, OrderedDict{Int, Int}}
     date_ref::OrderedDict{Int, Dates.DateTime}
     status::RunStatus.Value
@@ -74,6 +75,7 @@ function SimulationInternal(
         results_dir,
         partitions_dir,
         outputs_dir,
+        OrderedDict{Symbol, IOM.ModelOutputsDescription}(),
         count_dict,
         OrderedDict{Int, Dates.DateTime}(),
         RunStatus.NOT_READY,
