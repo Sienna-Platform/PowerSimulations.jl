@@ -81,25 +81,28 @@ julia> run_parallel_simulation(
     )
 ```
 
-The final results will be in `./my_simulation_output/my_simulation`
+The final results will be in `./my_simulation_output/my_simulation/outputs`.
 
 Note the log files and results for each partition are located in
-`./my_simulation_output/my_simulation/simulation_partitions`
+`./my_simulation_output/my_simulation/simulation_partitions`.
 
 ### Failed partitions
 
-If any partition fails, the join step throws an exception and records a failed status in
-`./my_simulation_output/my_simulation/results/status.json`. Each failed partition, along
-with the simulation steps that it covers, is logged in
-`./my_simulation_output/my_simulation/logs/join_partitioned_simulation.log`.
+If any partition fails, `run_parallel_simulation` throws an exception before the join.
+The main simulation status, recorded in `./my_simulation_output/my_simulation/outputs/outputs.json`, stays `RUNNING`.
 
-If you want to inspect the results of the successful partitions, join them by skipping the
-failed partitions, as shown below. The status of the simulation remains a failure and the
-results of the steps that were covered by the failed partitions are invalid.
+If you want to inspect the results of the successful partitions, join them by skipping the failed partitions, as shown below.
+The join logs each failed partition with the simulation steps that it covers.
+The status of the simulation is then `FAILED`, and the steps of the failed partitions read as `missing`.
+Read the outputs with [PowerAnalytics.jl](https://github.com/Sienna-Platform/PowerAnalytics.jl).
 
 ```
+julia> import PowerAnalytics as PA
 julia> PowerSimulations.join_simulation("my_simulation_output/my_simulation"; skip_failures=true)
-julia> results = SimulationResults("my_simulation_output/my_simulation"; ignore_status=true)
+julia> outputs = PA.load_simulation_outputs(
+        get_outputs_folder("my_simulation_output", "my_simulation");
+        ignore_status=true,
+    )
 ```
 
 ## Run a Simulation in Parallel on an HPC
@@ -290,22 +293,22 @@ Jade will create HTML plots of the resource utilization in `output/stats`. You m
 `--per-node-batch-size` and `--num-processes` to finish the simulations more quickly.
 
  5. Jade will run a final command to join the simulation partitions into one unified file. You can load the
-    results as you normally would.
+    results with [PowerAnalytics.jl](https://github.com/Sienna-Platform/PowerAnalytics.jl) as you normally would.
 
 ```
-julia> results = SimulationResults("<output-dir>/job-outputs/<simulation-name>")
+julia> import PowerAnalytics as PA
+julia> outputs = PA.load_simulation_outputs(
+        get_outputs_folder("<output-dir>/job-outputs", "<simulation-name>"),
+    )
 ```
 
 Note the log files and results for each partition are located in
 `<output-dir>/job-outputs/<simulation-name>/simulation_partitions`
 
-If any partition fails, the join command fails and records a failed status in
-`<output-dir>/job-outputs/<simulation-name>/results/status.json`. Each failed partition,
-along with the simulation steps that it covers, is logged in
-`<output-dir>/job-outputs/<simulation-name>/logs/join_partitioned_simulation.log`.
-Re-run the command with the `--skip-failures` option to skip the failed partitions and merge
-the results of the successful ones. The status of the simulation remains a failure, so the
-results must be loaded with `SimulationResults(path; ignore_status=true)`.
+If any partition fails, the join command fails and the simulation status, recorded in `<output-dir>/job-outputs/<simulation-name>/outputs/outputs.json`, stays `RUNNING`.
+Each failed partition, along with the simulation steps that it covers, is logged in `<output-dir>/job-outputs/<simulation-name>/logs/join_partitioned_simulation.log`.
+Re-run the command with the `--skip-failures` option to skip the failed partitions and merge the results of the successful ones.
+The status of the simulation is then `FAILED`, so the results must be loaded with `PA.load_simulation_outputs(...; ignore_status=true)`.
 
 ```
 $ julia --project=<path> my_simulation.jl join --simulation-name=<simulation-name> --output-dir=<output-dir>/job-outputs --skip-failures

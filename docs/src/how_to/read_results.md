@@ -1,6 +1,6 @@
 # [Read results](@id read_results)
 
-Once a `DecisionModel` is solved via `solve!(model)` or a Simulation is executed (and solved) via `execute!(simulation)`, the results are stored and can be accessed directly in the REPL for result exploration and plotting.
+Once a `DecisionModel` is solved via `solve!(model)` or a Simulation is executed via `execute!(sim)`, you can read the results in the REPL to explore and plot them.
 
 ## Read results of a Decision Problem
 
@@ -91,102 +91,59 @@ Results will be in the form of DataFrames that can be easily explored.
 
 ## Read results of a Simulation
 
+A simulation writes its outputs to a folder, which `get_outputs_folder` returns.
+Read that folder with [PowerAnalytics.jl](https://github.com/Sienna-Platform/PowerAnalytics.jl).
+
 ```julia
+using PowerSimulations
+using PowerSystems
+import PowerAnalytics as PA
+
 # The Simulation is already constructed
 build!(sim)
 execute!(sim; enable_progress_bar = true)
 
-results_sim = SimulationResults(sim)
+outputs = PA.load_simulation_outputs(get_outputs_folder(sim))
 ```
 
-As an example, the `SimulationResults` printing will look like:
-
-```raw
-Decision Problem Results
-┌──────────────┬─────────────────────┬──────────────┬─────────────────────────┐
-│ Problem Name │ Initial Time        │ Resolution   │ Last Solution Timestamp │
-├──────────────┼─────────────────────┼──────────────┼─────────────────────────┤
-│ ED           │ 2020-10-02T00:00:00 │ 60 minutes   │ 2020-10-09T23:00:00     │
-│ UC           │ 2020-10-02T00:00:00 │ 1440 minutes │ 2020-10-09T00:00:00     │
-└──────────────┴─────────────────────┴──────────────┴─────────────────────────┘
-
-Emulator Results
-┌─────────────────┬───────────┐
-│ Name            │ Emulator  │
-│ Resolution      │ 5 minutes │
-│ Number of steps │ 2304      │
-└─────────────────┴───────────┘
-```
-
-With this, it is possible to obtain results of each `DecisionModel` and `EmulationModel` as follows:
+`PA.list_model_names(outputs)` lists the models of the run in execution order, including the `EmulationModel` if there is one.
+Read one model at a time:
 
 ```julia
-# Use the Problem Name for Decision Problems
-results_uc = get_decision_problem_results(results_sim, "UC")
-results_ed = get_decision_problem_results(results_sim, "ED")
-results_emulator = get_emulation_problem_results(results_sim)
+uc_outputs = PA.get_model_outputs(outputs, "UC")
 ```
 
-Once we have each decision (or emulation) problem results, we can explore directly using the approach for Decision Models, mentioned in the previous section.
-
-### Reading solutions for all simulation steps
-
-In this case, using `read_variable` (or read expression, parameter or dual), will return a dictionary of all steps (of that Decision Problem). For example, the following code:
+To see what a model wrote, list its dataset names by kind: `PA.VariableName`, `PA.ParameterName`, `PA.DualName`, `PA.AuxVariableName`, or `PA.ExpressionName`.
 
 ```julia
-thermal_active_power = read_variable(results_uc, "ActivePowerVariable__ThermalStandard")
+PA.list_dataset_names(uc_outputs, PA.VariableName)
 ```
-
-will return:
-
-```
-DataStructures.SortedDict{Any, Any, Base.Order.ForwardOrdering} with 8 entries:
-  DateTime("2020-10-02T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-03T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-04T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-05T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-06T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-07T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-08T00:00:00") => 72×54 DataFrame…
-  DateTime("2020-10-09T00:00:00") => 72×54 DataFrame…
-```
-
-That is, a sorted dictionary for each simulation step, using as a key the initial timestamp for that specific simulation step.
-
-Note that in this case, each DataFrame, has a dimension of ``72 \times 54``, since the horizon is 72 hours (number of rows), but the interval is only 24 hours. Indeed, note the initial timestamp of each simulation step is the beginning of each day, i.e. 24 hours. Finally, there 54 columns, since this example system has 53 `ThermalStandard` units (plus 1 column for the timestamps). The user is free to explore the solution of any simulation step as needed.
 
 ### Reading the "realized" solution (i.e. the interval)
 
-Using `read_realized_variable` (or read realized expression, parameter or dual), will return the DataFrame of the realized solution of any specific variable. That is, it will concatenate the corresponding simulation step with the specified interval of that step, to construct a single DataFrame with the "realized solution" of the entire simulation.
-
-For example, the code:
+`PA.read_realized` joins the interval of every solve into one `DataFrame` that covers the whole simulation:
 
 ```julia
-th_realized_power =
-    read_realized_variable(results_uc, "ActivePowerVariable__ThermalStandard")
+power_key = PA.VariableName(ActivePowerVariable, ThermalStandard)
+thermal_active_power = PA.read_realized(uc_outputs, power_key)
 ```
 
-will return:
+The result has the columns `DateTime`, `name`, and `value`.
+For one column per component, pass `table_format = IS.TableFormat.WIDE`, after `import InfrastructureSystems as IS`.
 
-```raw
-92×54 DataFrame
- Row │ DateTime             322_CT_6      321_CC_1  202_STEAM_3   223_CT_4  123_STEAM_2    213_CT_1  223_CT_6  313_CC_1  101_STEAM_3  123_C ⋯
-     │ DateTime             Float64       Float64   Float64       Float64   Float64        Float64   Float64   Float64   Float64      Float ⋯
-─────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   1 │ 2020-10-02T00:00:00   0.0           293.333   0.0               0.0    0.0               0.0       0.0   231.667      76.0     0.0   ⋯
-   2 │ 2020-10-02T01:00:00   0.0           267.552   0.0               0.0    0.0               0.0       0.0   231.667      76.0     0.0
-   3 │ 2020-10-02T02:00:00   0.0           234.255   0.0               0.0   -4.97544e-11       0.0       0.0   231.667      76.0     0.0
-   4 │ 2020-10-02T03:00:00   0.0           249.099   0.0               0.0   -4.97544e-11       0.0       0.0   231.667      76.0     0.0
-   5 │ 2020-10-02T04:00:00   0.0           293.333   0.0               0.0   -4.97544e-11       0.0       0.0   231.667      76.0     0.0   ⋯
-   6 │ 2020-10-02T05:00:00   0.0           293.333   1.27578e-11       0.0   -4.97544e-11       0.0       0.0   293.333      76.0     0.0
-  ⋮  │          ⋮                ⋮           ⋮           ⋮           ⋮            ⋮           ⋮         ⋮         ⋮           ⋮             ⋱
- 187 │ 2020-10-09T18:00:00   0.0           293.333  76.0               0.0  155.0               0.0       0.0   318.843      76.0     0.0
- 188 │ 2020-10-09T19:00:00   0.0           293.333  76.0               0.0  124.0               0.0       0.0   293.333      76.0     0.0
- 189 │ 2020-10-09T20:00:00   0.0           293.333  60.6667            0.0  124.0               0.0       0.0     0.0        76.0     0.0   ⋯
- 190 │ 2020-10-09T21:00:00  -7.65965e-12   293.333  60.6667            0.0  124.0               0.0       0.0     0.0        76.0     0.0
- 191 │ 2020-10-09T22:00:00   0.0             0.0    60.6667            0.0  124.0               0.0       0.0     0.0        76.0     7.156
- 192 │ 2020-10-09T23:00:00   0.0             0.0    60.6667            0.0  117.81              0.0       0.0     0.0        76.0     0.0
-                                                                                                              44 columns and 180 rows omitted
+### Reading the solution of each solve
+
+`PA.read_executions` returns a sorted dictionary with one `DataFrame` per solve, keyed by the initial time of the solve.
+Each `DataFrame` covers the full horizon, including the look-ahead beyond the interval.
+
+```julia
+thermal_executions = PA.read_executions(uc_outputs, power_key)
 ```
 
-In this case, the 8 simulation steps of 24 hours (192 hours), in a single DataFrame, to enable easy exploration of the realized results for the user.
+The `start_time` and `len` keywords select a range of solves.
+
+### Reading optimizer statistics
+
+```julia
+optimizer_stats = PA.read_output_table(uc_outputs, "optimizer_stats")
+```
