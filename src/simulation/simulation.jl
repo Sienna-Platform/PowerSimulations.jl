@@ -705,7 +705,8 @@ function _update_system_state!(sim::Simulation, model_name::Symbol)
         system_update_timestamp = get_update_timestamp(system_state, key)
         if update_timestamp < system_update_timestamp
             error("The update overwrites more recent data with past data")
-        elseif update_timestamp > system_update_timestamp
+        elseif update_timestamp > system_update_timestamp &&
+               _window_covers(state_data, update_timestamp)
             update_system_state!(system_state, key, decision_state, update_timestamp)
         end
     end

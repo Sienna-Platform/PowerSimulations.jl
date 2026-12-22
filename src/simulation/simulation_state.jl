@@ -344,6 +344,12 @@ function find_aligned_timestamp_index(dataset::InMemoryDataset, timestamp::Dates
     )
 end
 
+# Every solve covers the time up to its model's next solve, so a window ends early only when
+# the models that write the dataset failed under `allow_fails`. The system state then keeps
+# its last value for the key until one of those models solves again.
+_window_covers(dataset::InMemoryDataset, timestamp::Dates.DateTime) =
+    align_to_dataset_grid(dataset, timestamp) <= last(dataset.timestamps)
+
 """
 Start the window of a decision-state dataset at `simulation_time`, which the first write past
 the end of the step does. The writing model then overwrites the components it has from the

@@ -321,7 +321,7 @@ function _test_run_with_failures(models, expected_statuses)
         name = IS.get_name(entry)
         @test IS.read_part_status(reader, name, IS.get_name(d)) == expected_statuses[name]
     end
-    return
+    return sim
 end
 
 const _NO_HOURS = 1:0
@@ -339,6 +339,13 @@ const _SECOND_SKIPPED =
         IS.PartStatus.WRITTEN,
         IS.PartStatus.WRITTEN,
     ]
+const _LAST_SKIPPED =
+    [
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.WRITTEN,
+        IS.PartStatus.SKIPPED,
+    ]
 
 @testset "A unit commitment run continues after a failed middle solve" begin
     uc = _allow_fails_model("UC", get_template_basic_uc_simulation(), 13:24)
@@ -352,17 +359,53 @@ end
 end
 
 # The system state takes values only when the last model of the sequence solves, and then
-# holds none for a model that failed. The unit commitment cannot read either state.
-@testset "A failed first solve of one model leaves the other model running" begin
+# holds none for a model that has not solved yet. The unit commitment cannot read either
+# state. After a failed middle solve it holds the values of the model's last solve.
+@testset "A failed solve of one model leaves the other model running" begin
     for (uc_hours, ed_hours, uc_statuses, ed_statuses) in (
         (1:12, _NO_HOURS, _FIRST_SKIPPED, _written(4)),
         (_NO_HOURS, 1:12, _written(4), _FIRST_SKIPPED),
+        (13:24, _NO_HOURS, _SECOND_SKIPPED, _written(4)),
+        (_NO_HOURS, 13:24, _written(4), _SECOND_SKIPPED),
     )
         models = [
             _allow_fails_model("UC", get_template_basic_uc_simulation(), uc_hours),
             _allow_fails_model("ED", get_template_nomin_ed_simulation(), ed_hours),
         ]
         _test_run_with_failures(models, Dict("UC" => uc_statuses, "ED" => ed_statuses))
+    end
+end
+
+@testset "The system state keeps the last commitment when the next one fails" begin
+    models = [
+        _allow_fails_model("UC", get_template_basic_uc_simulation(), 37:48),
+        _allow_fails_model("ED", get_template_nomin_ed_simulation(), _NO_HOURS),
+    ]
+    sim = _test_run_with_failures(
+        models,
+        Dict("UC" => _LAST_SKIPPED, "ED" => _written(4)),
+    )
+    system_states = PSI.get_system_states(PSI.get_simulation_state(sim))
+    s = PA.load_simulation_outputs(get_outputs_folder(sim))
+    # PowerAnalytics reads power in MW and the state holds it per unit.
+    base_power = get_base_power(IOM.get_system(models[2]))
+    for (model, variable, start_time, scale) in (
+        ("UC", OnVariable, DateTime("2024-01-02T00:00:00"), 1.0),
+        ("ED", ActivePowerVariable, DateTime("2024-01-02T12:00:00"), base_power),
+    )
+        key = IOM.VariableKey(variable, ThermalStandard)
+        dataset = PSI.get_dataset(system_states, key)
+        @test PSI.get_update_timestamp(dataset) == start_time + Hour(11)
+        frames = PA.read_executions(
+            PA.get_model_outputs(s, model),
+            PA.VariableName(variable, ThermalStandard);
+            table_format = TableFormat.WIDE,
+        )
+        last_row = frames[start_time][end, :]
+        @test last_row.DateTime == start_time + Hour(11)
+        for name in axes(dataset.values, 1)
+            @test dataset.values[name, 1] * scale ≈ last_row[name] atol = 1e-6
+        end
     end
 end
 
