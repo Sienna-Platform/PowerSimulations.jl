@@ -243,9 +243,8 @@ function _update_pwl_offsets!(
     return
 end
 
-# The build checks only the first window. Each new window gets the same checks here.
+# Each new window's curve must start at the anchor point, as in the build.
 function _validate_pwl_window_step(
-    sense::IOM.AbstractPiecewiseLinearCostSense,
     component::T,
     ::Type{U},
     ::Type{D},
@@ -263,8 +262,6 @@ function _validate_pwl_window_step(
                 "(system base per unit, time step $t).",
             ),
         )
-    IOM.validate_pwl_cost_data(sense, converted) ||
-        POM.throw_pwl_curvature_error(sense, component, " at time step $t")
     return
 end
 
@@ -284,7 +281,7 @@ function _update_pwl_offset_rows!(
     component_name = PSY.get_name(component)
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         converted = _converted_piecewise_data(container, value, component, power_units)
-        _validate_pwl_window_step(sense, component, U, D, converted, anchor_points[t], t)
+        _validate_pwl_window_step(component, U, D, converted, anchor_points[t], t)
         IOM.update_pwl_offset!(
             rows[get_pwl_link_key(sense, component_name, t)...],
             first(PSY.get_x_coords(converted)),
@@ -366,6 +363,19 @@ function _update_scalar_cost_values!(
     return
 end
 
+# The build checks only the first window, and a rebuild reuses the updated values unchecked.
+# Slopes and breakpoints share one series, so only the breakpoint update checks it.
+_validate_window_curvature(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
+
+function _validate_window_curvature(
+    ::P,
+    component::PSY.Component,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
+) where {P <: AbstractPiecewiseLinearBreakpointParameter}
+    POM._validate_pwl_cost_series(get_pwl_cost_sense(P), component, raw_values)
+    return
+end
+
 function handle_variable_cost_parameter(
     param::T,
     op_cost::PSY.OperationalCost,
@@ -393,6 +403,7 @@ function handle_variable_cost_parameter(
         initial_forecast_time,
         horizon,
     )
+    _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
         param,
         get_pwl_cost_sense(T),
@@ -441,6 +452,7 @@ function handle_variable_cost_parameter(
         initial_forecast_time,
         horizon,
     )
+    _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
         param,
         get_pwl_cost_sense(T),
