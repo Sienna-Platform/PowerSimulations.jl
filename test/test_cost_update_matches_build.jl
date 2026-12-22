@@ -369,18 +369,18 @@ end
     end
 end
 
-# `first_curve` in the first window and `later_curve` in the later windows.
-function _two_window_series(sys, name, first_curve, later_curve)
+# `first_value` in the first window and `later_value` in the later windows.
+function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
     resolution = first(PSY.get_time_series_resolutions(sys))
     horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
-    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
+    data = OrderedDict{DateTime, Vector{T}}()
     for (w, initial_time) in enumerate(PSY.get_forecast_initial_times(sys))
-        curve = if w == 1
-            first_curve
+        value = if w == 1
+            first_value
         else
-            later_curve
+            later_value
         end
-        data[initial_time] = fill(curve, horizon_count)
+        data[initial_time] = fill(value, horizon_count)
     end
     return Deterministic(; name = name, data = data, resolution = resolution,
         interval = PSY.get_forecast_interval(sys))
@@ -458,30 +458,55 @@ end
     end
 end
 
+# A second series of the same name, with a window every 12 hours.
+function _add_12_hour_series!(sys, unit, name, value)
+    start = first(PSY.get_forecast_initial_times(sys))
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
+    data = OrderedDict(
+        t => fill(value, horizon_count) for
+        t in (start, start + Hour(12), start + Hour(24)))
+    return add_time_series!(
+        sys,
+        unit,
+        Deterministic(; name = name, data = data,
+            resolution = resolution, interval = Hour(12)),
+    )
+end
+
 @testset "Offer update reads the series at the model's interval" begin
     first_curve = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
     later_curve = PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0])
     other_curve = PiecewiseStepData([0.0, 120.0, 170.0], [40.0, 50.0])
     sys = _two_window_offer_system(first_curve, later_curve)
-    start = first(PSY.get_forecast_initial_times(sys))
-    resolution = first(PSY.get_time_series_resolutions(sys))
-    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
-    data = OrderedDict(
-        t => fill(other_curve, horizon_count) for
-        t in (start, start + Hour(12), start + Hour(24)))
     unit = get_component(ThermalStandard, sys, "Park City")
-    add_time_series!(
-        sys,
-        unit,
-        Deterministic(; name = "two_window_offer", data = data,
-            resolution = resolution, interval = Hour(12)),
-    )
+    _add_12_hour_series!(sys, unit, "two_window_offer", other_curve)
     model = _no_min_model(sys)
     PSI.update_parameters!(model, PSI.SimulationState())
     slopes = PSI.get_parameter_array(
         PSI.get_optimization_container(model),
         POM.IncrementalPiecewiseLinearSlopeParameter, ThermalStandard)
     @test slopes["Park City", :, 1].data == [15.0, 30.0]
+end
+
+@testset "Fuel cost update reads the series at the model's interval" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    unit = get_component(ThermalStandard, sys, "Park City")
+    key = add_time_series!(sys, unit, _two_window_series(sys, "fuel_cost", 3.0, 5.0))
+    _add_12_hour_series!(sys, unit, "fuel_cost", 9.0)
+    cost = deepcopy(get_operation_cost(unit))
+    PSY.set_variable_operation_cost!(
+        cost,
+        PSY.EnergyInputCurve(LinearCurve(0.0, 5.0), PSY.MMBtu, key, u"USD" / PSY.MMBtu,
+            PSY.EnergyInputType.FUEL),
+    )
+    set_operation_cost!(unit, cost)
+    model = _no_min_model(sys)
+    fuel_cost = PSI.get_parameter_array(
+        PSI.get_optimization_container(model), FuelCostParameter, ThermalStandard)
+    @test fuel_cost["Park City", :].data == fill(3.0, 24)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    @test fuel_cost["Park City", :].data == fill(5.0, 24)
 end
 
 # A built model whose demand curve reserve moves to `later_curve` in the second window.
