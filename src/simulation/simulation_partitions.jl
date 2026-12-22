@@ -188,7 +188,7 @@ function process_simulation_partition_cli_args(build_function, execute_function,
         partition_output_dir = joinpath(base_dir, "simulation_partitions", string(index))
         config_file = joinpath(base_dir, "simulation_partitions", "config.json")
         config = open(config_file, "r") do io
-            JSON3.read(io, Dict)
+            JSON.parse(io; dicttype = Dict{String, Any})
         end
         partitions = IS.deserialize(SimulationPartitions, config)
         config_logging(joinpath(partition_output_dir, "run_partition_simulation.log"))
