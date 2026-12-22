@@ -149,7 +149,7 @@ function _run_union_columns_simulation(models; steps = 1)
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     return sim
 end
 
@@ -166,9 +166,9 @@ function _last_ed_row(sim, key)
 end
 
 function _written_columns(results, key)
-    df = read_realized_parameter(
+    df = PA.read_realized(
         results,
-        IOM.encode_key_as_string(key);
+        PA.ParameterName(IOM.encode_key_as_string(key));
         table_format = TableFormat.WIDE,
     )
     return df, sort!(setdiff(names(df), ["DateTime"]))
@@ -259,14 +259,13 @@ end
     @test dataset.values["Bus4", row] == 2.0
     @test dataset.values["Bus2", row] == 1.0
 
-    results = SimulationResults(sim)
+    results = PA.load_simulation_outputs(get_outputs_folder(sim))
     for (name, columns, value) in (("UC", uc_columns, 1.0), ("ED", ed_columns, 2.0))
-        df, written =
-            _written_columns(get_decision_problem_results(results, name), UNION_KEY)
+        df, written = _written_columns(PA.get_model_outputs(results, name), UNION_KEY)
         @test written == columns
         @test all(==(value), Matrix(df[!, columns]))
     end
-    df, written = _written_columns(get_emulation_problem_results(results), UNION_KEY)
+    df, written = _written_columns(PA.get_model_outputs(results, "EM"), UNION_KEY)
     @test written == em_columns
     @test all(==(3.0), Matrix(df[!, em_columns]))
 end

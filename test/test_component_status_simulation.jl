@@ -30,8 +30,12 @@
 
     @test execute!(sim; enable_progress_bar = false) ==
           PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    results_ed = get_decision_problem_results(SimulationResults(sim), "ED")
-    statuses = read_parameter(results_ed, POM.BranchStatusParameter, PSY.Line)
+    results_ed =
+        model_outputs(sim, "ED")
+    statuses = PA.read_executions(
+        results_ed,
+        PA.ParameterName(POM.BranchStatusParameter, PSY.Line),
+    )
     @test sort!(collect(keys(statuses))) == initial_times[1:2]
     for (k, t) in enumerate(initial_times[1:2])
         step = @rsubset(statuses[t], :name == get_name(line))
@@ -147,8 +151,12 @@ end
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
     @test execute!(sim; enable_progress_bar = false) ==
           PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    results = get_decision_problem_results(SimulationResults(sim), "UC")
-    output = read_aux_variable(results, POM.PowerOutput, ThermalStandard)
+    results =
+        model_outputs(sim, "UC")
+    output = PA.read_executions(
+        results,
+        PA.AuxVariableName(POM.PowerOutput, ThermalStandard),
+    )
     for (k, t) in enumerate(initial_times[1:2])
         values = @rsubset(output[t], :name == "Brighton")[!, :value]
         @test all(isapprox.(values[[is_out(k, i) for i in 1:n]], 0.0; atol = 1e-6))
@@ -230,7 +238,7 @@ function _run_status_stages(sys_uc, sys_ed; allow_different_components = false)
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     return sim
 end
 
@@ -243,10 +251,9 @@ function _state_status(sim, unit_name, hour)
 end
 
 function _written_status_columns(results, name)
-    steps = read_parameter(
-        get_decision_problem_results(results, name),
-        POM.InjectorStatusParameter,
-        ThermalStandard,
+    steps = PA.read_executions(
+        PA.get_model_outputs(results, name),
+        PA.ParameterName(POM.InjectorStatusParameter, ThermalStandard),
     )
     return sort!(unique(reduce(vcat, (step[!, :name] for step in values(steps)))))
 end
@@ -269,7 +276,7 @@ end
     end
 
     # Each model writes the columns its own system schedules.
-    results = SimulationResults(sim)
+    results = PA.load_simulation_outputs(get_outputs_folder(sim))
     @test _written_status_columns(results, "UC") == ["Alta"]
     @test _written_status_columns(results, "ED") == ["Park City"]
 

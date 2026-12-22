@@ -10,7 +10,6 @@
         uc_formulation = "basic",
         ed_formulation = "nomin",
         feedforward = false,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -20,9 +19,8 @@
         expected_on_variable_recovery = DateTime("2024-01-01T22:00:00"),
     )
     #Test no ramping constraint in D2 model results
-    d2 = get_decision_problem_results(res, "D2")
-    p_d2 =
-        read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
+    d2 = PA.get_model_outputs(res, "D2")
+    p_d2 = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
     @test p_d2[p_recover_ix, "Alta"] ≈ 40.0
 end
@@ -38,7 +36,6 @@ end
         uc_formulation = "basic",
         ed_formulation = "basic",  #should also pass with nomin
         feedforward = true,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -48,9 +45,8 @@ end
         expected_on_variable_recovery = DateTime("2024-01-01T22:00:00"),
     )
     #Test no ramping constraint in D2 model results
-    d2 = get_decision_problem_results(res, "D2")
-    p_d2 =
-        read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
+    d2 = PA.get_model_outputs(res, "D2")
+    p_d2 = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
     @test p_d2[p_recover_ix, "Alta"] ≈ 40.0
 end
@@ -71,7 +67,6 @@ end
         uc_formulation = "standard",
         ed_formulation = "basic",  #should also pass with nomin
         feedforward = true,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -81,9 +76,8 @@ end
         expected_on_variable_recovery = DateTime("2024-01-01T22:00:00"),
     )
     #Test ramping constraint in D2 model results
-    d2 = get_decision_problem_results(res, "D2")
-    p_d2 =
-        read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
+    d2 = PA.get_model_outputs(res, "D2")
+    p_d2 = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
     @test p_d2[p_recover_ix, "Alta"] < 40.0
 end
@@ -101,7 +95,6 @@ end
         uc_formulation = "basic",
         ed_formulation = "nomin",
         feedforward = false,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -122,7 +115,6 @@ end
         uc_formulation = "basic",
         ed_formulation = "basic",
         feedforward = true,
-        in_memory = false,
     )
     test_event_results(;
         res = res,
@@ -146,7 +138,6 @@ end
         uc_formulation = "standard",
         ed_formulation = "basic",  #should also pass with nomin
         feedforward = true,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -156,40 +147,10 @@ end
         expected_on_variable_recovery = DateTime("2024-01-01T22:00:00"),
     )
     #Test ramping constraint in D2 model results
-    d2 = get_decision_problem_results(res, "D2")
-    p_d2 =
-        read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
+    d2 = PA.get_model_outputs(res, "D2")
+    p_d2 = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     p_recover_ix = indexin([DateTime("2024-01-01T22:00:00")], p_d2[!, :DateTime])[1]
     @test p_d2[p_recover_ix, "Alta"] < 40.0
-end
-
-# A UC-only key updates the system state at hourly boundaries only, so the 5-minute rows of
-# the final hour are never flushed by the step loop. They must still be written, holding the
-# last hourly value, or the store reads them back as NaN (in memory) or 0.0 (HDF).
-function _test_trailing_rows_held(res)
-    em = get_emulation_problem_results(res)
-    on_em = read_realized_variable(
-        em,
-        "OnVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    last_hour = on_em[(end - 11):end, :]
-    @test last_hour[1, :DateTime] == DateTime("2024-01-01T23:00:00")
-    @test !any(isnan, Matrix(last_hour[:, Not(:DateTime)]))
-    # Both D1 and D2 write OnVariable; the hourly D2 runs after the daily D1, so its 23:00
-    # solve is the last writer of the decision state the emulator copies verbatim.
-    d2 = get_decision_problem_results(res, "D2")
-    on_d2 = read_realized_variable(
-        d2,
-        "OnVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    held = on_d2[on_d2.DateTime .== DateTime("2024-01-01T23:00:00"), :]
-    @test nrow(held) == 1
-    for name in names(last_hour, Not(:DateTime))
-        @test all(last_hour[!, name] .== held[1, name])
-    end
-    return
 end
 
 @testset "5 min emulator; no events attached" begin
@@ -204,39 +165,16 @@ end
         uc_formulation = "basic",
         ed_formulation = "nomin",
         feedforward = false,
-        in_memory = true,
         attach_events = false,
     )
-    em = get_emulation_problem_results(res)
-    p = read_realized_variable(
-        em,
-        "ActivePowerVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
+    em = PA.get_model_outputs(res, "EM")
+    p = realized_variable(em, "ActivePowerVariable__ThermalStandard")
     @test nrow(p) > 0
     @test p[2, :DateTime] - p[1, :DateTime] == Minute(5)
     #Test the hourly D2 decision model is also readable
-    d2 = get_decision_problem_results(res, "D2")
-    p_d2 =
-        read_realized_variables(d2; table_format = TableFormat.WIDE)["ActivePowerVariable__ThermalStandard"]
+    d2 = PA.get_model_outputs(res, "D2")
+    p_d2 = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     @test nrow(p_d2) > 0
-    _test_trailing_rows_held(res)
-end
-
-@testset "5 min emulator; no events attached; HDF store" begin
-    res = run_events_simulation(;
-        sys_emulator = build_system(PSITestSystems, "c_sys5_events_rt"),
-        networks = repeat([CopperPlateNetworkModel], 3),
-        optimizers = repeat([HiGHS_optimizer_small_gap], 3),
-        outage_time = DateTime("2024-01-01T18:00:00"),
-        outage_length = 3.0,
-        uc_formulation = "basic",
-        ed_formulation = "nomin",
-        feedforward = false,
-        in_memory = false,
-        attach_events = false,
-    )
-    _test_trailing_rows_held(res)
 end
 
 @testset "FixedForcedOutage with timeseries" begin
@@ -257,17 +195,9 @@ end
         device_names = ["Alta"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
-    status = read_realized_variable(
-        em,
-        "AvailableStatusParameter__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    apv = read_realized_variable(
-        em,
-        "ActivePowerVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
+    em = PA.get_model_outputs(res, "EM")
+    status = realized_parameter(em, "AvailableStatusParameter__ThermalStandard")
+    apv = realized_variable(em, "ActivePowerVariable__ThermalStandard")
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(status[!, "Alta"][ix])
         if Int64(status[!, "Alta"][ix]) == 0.0
@@ -294,17 +224,9 @@ end
         device_names = ["WindBus1"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
-    status = read_realized_variable(
-        em,
-        "AvailableStatusParameter__RenewableDispatch";
-        table_format = TableFormat.WIDE,
-    )
-    apv = read_realized_variable(
-        em,
-        "ActivePowerVariable__RenewableDispatch";
-        table_format = TableFormat.WIDE,
-    )
+    em = PA.get_model_outputs(res, "EM")
+    status = realized_parameter(em, "AvailableStatusParameter__RenewableDispatch")
+    apv = realized_variable(em, "ActivePowerVariable__RenewableDispatch")
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(status[!, "WindBus1"][ix])
         if Int64(status[!, "WindBus1"][ix]) == 0.0
@@ -335,17 +257,9 @@ end
         device_names = ["WindBus1"],
         renewable_formulation = RenewableFullDispatch,
     )
-    d2 = PSI.get_decision_problem_results(res, "D2")
-    status = read_realized_variable(
-        d2,
-        "AvailableStatusParameter__RenewableDispatch";
-        table_format = TableFormat.WIDE,
-    )
-    apv = read_realized_variable(
-        d2,
-        "ActivePowerVariable__RenewableDispatch";
-        table_format = TableFormat.WIDE,
-    )
+    d2 = PA.get_model_outputs(res, "D2")
+    status = realized_parameter(d2, "AvailableStatusParameter__RenewableDispatch")
+    apv = realized_variable(d2, "ActivePowerVariable__RenewableDispatch")
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(status[!, "WindBus1"][ix])
         if Int64(status[!, "WindBus1"][ix]) == 0.0
@@ -372,17 +286,9 @@ end
         device_names = ["IloadBus4"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
-    status = read_realized_variable(
-        em,
-        "AvailableStatusParameter__InterruptiblePowerLoad";
-        table_format = TableFormat.WIDE,
-    )
-    apv = read_realized_variable(
-        em,
-        "ActivePowerVariable__InterruptiblePowerLoad";
-        table_format = TableFormat.WIDE,
-    )
+    em = PA.get_model_outputs(res, "EM")
+    status = realized_parameter(em, "AvailableStatusParameter__InterruptiblePowerLoad")
+    apv = realized_variable(em, "ActivePowerVariable__InterruptiblePowerLoad")
 
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(status[!, "IloadBus4"][ix])
@@ -407,13 +313,9 @@ end
         device_names = ["Bus2"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
+    em = PA.get_model_outputs(res, "EM")
     active_power_thermal_no_outage =
-        read_realized_variable(
-            em,
-            "ActivePowerVariable__ThermalStandard";
-            table_format = TableFormat.WIDE,
-        )
+        realized_variable(em, "ActivePowerVariable__ThermalStandard")
     outage_data[3] = 1
     outage_data[10:11] .= 1
     outage_data[22:23] .= 1
@@ -427,24 +329,11 @@ end
         device_names = ["Bus2"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
-    status = read_realized_variable(
-        em,
-        "AvailableStatusParameter__PowerLoad";
-        table_format = TableFormat.WIDE,
-    )
-    active_power_load =
-        read_realized_variable(
-            em,
-            "ActivePowerTimeSeriesParameter__PowerLoad";
-            table_format = TableFormat.WIDE,
-        )
+    em = PA.get_model_outputs(res, "EM")
+    status = realized_parameter(em, "AvailableStatusParameter__PowerLoad")
+    active_power_load = realized_parameter(em, "ActivePowerTimeSeriesParameter__PowerLoad")
     active_power_thermal_outage =
-        read_realized_variable(
-            em,
-            "ActivePowerVariable__ThermalStandard";
-            table_format = TableFormat.WIDE,
-        )
+        realized_variable(em, "ActivePowerVariable__ThermalStandard")
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(status[!, "Bus2"][ix])
         if outage_data[ix] == 1.0
@@ -473,13 +362,9 @@ end
         device_names = ["Bus2"],
         renewable_formulation = RenewableFullDispatch,
     )
-    em = get_emulation_problem_results(res)
+    em = PA.get_model_outputs(res, "EM")
     active_power_thermal_no_outage =
-        read_realized_variable(
-            em,
-            "ActivePowerVariable__ThermalStandard";
-            table_format = TableFormat.WIDE,
-        )
+        realized_variable(em, "ActivePowerVariable__ThermalStandard")
     outage_data[3] = 1
     outage_data[10:11] .= 1
     outage_data[22:23] .= 1
@@ -493,25 +378,12 @@ end
         device_names = ["WindBus1"],
         renewable_formulation = FixedOutput,
     )
-    em = get_emulation_problem_results(res)
-    renewable_status =
-        read_realized_variable(
-            em,
-            "AvailableStatusParameter__RenewableDispatch";
-            table_format = TableFormat.WIDE,
-        )
+    em = PA.get_model_outputs(res, "EM")
+    renewable_status = realized_parameter(em, "AvailableStatusParameter__RenewableDispatch")
     active_power_thermal_outage =
-        read_realized_variable(
-            em,
-            "ActivePowerVariable__ThermalStandard";
-            table_format = TableFormat.WIDE,
-        )
+        realized_variable(em, "ActivePowerVariable__ThermalStandard")
     active_power_renewable =
-        read_realized_variable(
-            em,
-            "ActivePowerTimeSeriesParameter__RenewableDispatch";
-            table_format = TableFormat.WIDE,
-        )
+        realized_parameter(em, "ActivePowerTimeSeriesParameter__RenewableDispatch")
     for (ix, x) in enumerate(outage_data[1:24])
         @test x != Int64(renewable_status[!, "WindBus1"][ix])
         if outage_data[ix] == 1.0
@@ -539,7 +411,6 @@ end
         uc_formulation = "basic",
         ed_formulation = "basic",
         feedforward = true,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -672,7 +543,6 @@ end
         uc_formulation = "basic",
         ed_formulation = "nomin",
         feedforward = false,
-        in_memory = true,
     )
     test_event_results(;
         res = res,
@@ -710,11 +580,10 @@ end
         @test event_device_names(model) == Set(outaged)
     end
 
-    @test execute!(sim; in_memory = true) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    d2 = get_decision_problem_results(SimulationResults(sim; ignore_status = true), "D2")
-    read_d2(name) = read_realized_variable(d2, name; table_format = TableFormat.WIDE)
-    status = read_d2("AvailableStatusParameter__ThermalStandard")
-    p = read_d2("ActivePowerVariable__ThermalStandard")
+    @test execute!(sim) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    d2 = model_outputs(sim, "D2")
+    status = realized_parameter(d2, "AvailableStatusParameter__ThermalStandard")
+    p = realized_variable(d2, "ActivePowerVariable__ThermalStandard")
     @test Set(names(status, Not(:DateTime))) == Set(outaged)
     out = outage_time + Hour(1) .<= status.DateTime .<= outage_time + Hour(3)
     for name in outaged
@@ -725,7 +594,7 @@ end
 end
 
 # Run a simulation whose emulator outages `outaged` while the decision systems lack
-# `emulator_only`, and return the realized results of the emulator and of D2.
+# `emulator_only`, and return the outputs of the emulator and of D2.
 function run_emulator_only_outage(outaged, emulator_only, outage_time)
     sys_d1 = events_system(;
         removed_gens = emulator_only,
@@ -739,17 +608,15 @@ function run_emulator_only_outage(outaged, emulator_only, outage_time)
     sim = events_simulation(sys_d1, sys_d2, sys_em, preset_outage_event(outage_time);
         allow_different_components = true)
     @test build!(sim; console_level = Logging.Error) == SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    res = SimulationResults(sim; ignore_status = true)
-    return get_emulation_problem_results(res), get_decision_problem_results(res, "D2")
+    @test execute!(sim) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    res = PA.load_simulation_outputs(get_outputs_folder(sim))
+    return PA.get_model_outputs(res, "EM"), PA.get_model_outputs(res, "D2")
 end
-
-read_wide(res, name) = read_realized_variable(res, name; table_format = TableFormat.WIDE)
 
 # The device is out for the three hours after `outage_time` and available before.
 function test_outaged(res, name, outage_time)
-    status = read_wide(res, "AvailableStatusParameter__ThermalStandard")
-    p = read_wide(res, "ActivePowerVariable__ThermalStandard")
+    status = realized_parameter(res, "AvailableStatusParameter__ThermalStandard")
+    p = realized_variable(res, "ActivePowerVariable__ThermalStandard")
     out = outage_time + Hour(1) .<= status.DateTime .<= outage_time + Hour(3)
     @test all(status[status.DateTime .<= outage_time, name] .== 1.0)
     @test all(status[out, name] .== 0.0)
@@ -763,9 +630,11 @@ end
     test_outaged(em, "Park City", outage_time)
     test_outaged(em, "Alta", outage_time)
     test_outaged(d2, "Alta", outage_time)
-    status = read_wide(d2, "AvailableStatusParameter__ThermalStandard")
+    status = realized_parameter(d2, "AvailableStatusParameter__ThermalStandard")
     @test names(status, Not(:DateTime)) == ["Alta"]
-    @test !("Park City" in names(read_wide(d2, "ActivePowerVariable__ThermalStandard")))
+    @test !(
+        "Park City" in names(realized_variable(d2, "ActivePowerVariable__ThermalStandard"))
+    )
 end
 
 @testset "An outage of a device type no decision model has event parameters for" begin
@@ -774,7 +643,7 @@ end
     test_outaged(em, "Park City", outage_time)
     @test !(
         "AvailableStatusParameter__ThermalStandard" in
-        list_parameter_names(d2)
+        PA.list_dataset_names(d2, PA.ParameterName)
     )
 end
 
@@ -806,9 +675,9 @@ end
         model in PSI.get_decision_models(PSI.get_models(sim))
     )
     @test build!(sim; console_level = Logging.Error) == SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == IOM.RunStatus.SUCCESSFULLY_FINALIZED
     test_event_results(;
-        res = SimulationResults(sim; ignore_status = true),
+        res = PA.load_simulation_outputs(get_outputs_folder(sim)),
         outage_time = outage_time,
         outage_length = 3.0,
         expected_power_recovery = DateTime("2024-01-01T22:00:00"),

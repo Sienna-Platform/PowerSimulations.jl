@@ -64,7 +64,7 @@ function _run_lhs_simulation(models; steps = 2)
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     return sim
 end
 
@@ -107,11 +107,12 @@ for rebuild in (false, true)
         @test IOM.get_rebuild_model(IOM.get_settings(model))
         @test _deployed_fraction_in_model(model, reserve) ≈ _LHS_FRACTION .* profile[5:8]
 
-        outputs = get_decision_problem_results(SimulationResults(sim), "ED")
-        fractions = read_parameter(
+        outputs = model_outputs(sim, "ED")
+        fractions = PA.read_executions(
             outputs,
-            POM.DeployedFractionParameter,
-            OnlineReserve{ReserveUp},
+            PA.ParameterName(
+                "DeployedFractionParameter__OnlineReserve__ReserveUp__OnlineReserve",
+            ),
         )
         step_2 = fractions[DateTime("2024-01-01T04:00:00")]
         @test step_2[!, :value] ≈ _LHS_FRACTION .* profile[5:8]
@@ -189,10 +190,11 @@ end
 # is degenerate, so separate builds may solve to different splits of the same total. The
 # total per reserve is compared instead.
 function _realized_emulator_values(sim)
-    results = get_emulation_problem_results(SimulationResults(sim))
+    results =
+        model_outputs(sim, "EM")
     values = Dict{String, Vector{Float64}}()
-    for key in list_variable_names(results)
-        df = sort(read_realized_variable(results, key), [:DateTime, :name])
+    for key in PA.list_dataset_names(results, PA.VariableName)
+        df = sort(PA.read_realized(results, PA.VariableName(key)), [:DateTime, :name])
         total = replace(
             key,
             "AncillaryServiceVariableCharge" => "AncillaryServiceVariable",

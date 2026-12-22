@@ -166,10 +166,14 @@ end
     @test execute!(sim; enable_progress_bar = false) ==
           PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    results = get_decision_problem_results(SimulationResults(sim), "ED")
-    dispatch = read_variable(results, ActivePowerVariable, ThermalStandard)
-    flows = read_expression(results, POM.PTDFBranchFlow, Line)
-    statuses = read_parameter(results, POM.BranchStatusParameter, Line)
+    results = model_outputs(sim, "ED")
+    dispatch = PA.read_executions(
+        results,
+        PA.VariableName(ActivePowerVariable, ThermalStandard),
+    )
+    flows = PA.read_executions(results, PA.ExpressionName(POM.PTDFBranchFlow, Line))
+    statuses =
+        PA.read_executions(results, PA.ParameterName(POM.BranchStatusParameter, Line))
     for step in 1:_TVN_STEPS
         window_start = _TVN_T0 + (step - 1) * _TVN_INTERVAL
         window = collect(window_start:Hour(1):(window_start + _TVN_HORIZON - Hour(1)))
@@ -298,8 +302,10 @@ function _run_two_resolutions(uc_line, ed_line)
 end
 
 function _read_line_statuses(sim, model_name)
-    results = get_decision_problem_results(SimulationResults(sim), model_name)
-    return read_parameter(results, POM.BranchStatusParameter, Line)
+    return PA.read_executions(
+        model_outputs(sim, model_name),
+        PA.ParameterName(POM.BranchStatusParameter, Line),
+    )
 end
 
 @testset "A day-ahead UC and a 5-minute ED each follow their own schedule series" begin
@@ -445,19 +451,19 @@ function _planned_and_forced_simulation(
     return sim, folder
 end
 
-# Builds and runs `_planned_and_forced_simulation(planned_on; kwargs...)` on the in-memory
-# store, or on the HDF store when `in_memory = false`. Returns the executed simulation, its
-# execution status and its folder.
-function _run_planned_and_forced(planned_on; in_memory = true, kwargs...)
+# Builds and runs `_planned_and_forced_simulation(planned_on; kwargs...)`. Returns the
+# executed simulation, its execution status and its folder.
+function _run_planned_and_forced(planned_on; kwargs...)
     sim, folder = _planned_and_forced_simulation(planned_on; kwargs...)
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    status = execute!(sim; in_memory = in_memory, enable_progress_bar = false)
+    status = execute!(sim; enable_progress_bar = false)
     return sim, status, folder
 end
 
-_realized(em, key, name) =
-    read_realized_variable(em, key; table_format = TableFormat.WIDE)[!, name]
-_realized_alta(em, key) = _realized(em, key, "Alta")
+# `T` is the key kind, such as `PA.VariableName`.
+_realized(o, T, key, name) =
+    PA.read_realized(o, T(key); table_format = TableFormat.WIDE)[!, name]
+_realized_alta(o, T, key) = _realized(o, T, key, "Alta")
 
 @testset "A planned outage and a forced-outage event on one unit both take it out" begin
     sim, status, _ = _run_planned_and_forced(("D1", "D2", "EM"))
@@ -478,14 +484,27 @@ _realized_alta(em, key) = _realized(em, key, "Alta")
         @test fixed_at_zero(on["Alta", t]) == (t in _PLANNED_STEPS)
     end
 
-    em = get_emulation_problem_results(SimulationResults(sim))
-    @test _realized_alta(em, "AvailableStatusParameter__ThermalStandard") ==
+    em = model_outputs(sim, "EM")
+    @test _realized_alta(
+        em,
+        PA.ParameterName,
+        "AvailableStatusParameter__ThermalStandard",
+    ) ==
           1.0 .- _EVENT_STATUS[1:24]
-    @test _realized_alta(em, "InjectorStatusParameter__ThermalStandard") ==
+    @test _realized_alta(
+        em,
+        PA.ParameterName,
+        "InjectorStatusParameter__ThermalStandard",
+    ) ==
           [ifelse(h in _PLANNED_STEPS, 0.0, 1.0) for h in 1:24]
     @test all(
         iszero,
-        _realized_alta(em, "ActivePowerVariable__ThermalStandard")[[2, 4, 5, 6]],
+        _realized_alta(em, PA.VariableName, "ActivePowerVariable__ThermalStandard")[[
+            2,
+            4,
+            5,
+            6,
+        ]],
     )
 end
 
@@ -521,38 +540,52 @@ end
     state = PSI.get_simulation_state(sim)
     @test !PSI.has_dataset(PSI.get_decision_states(state), status_key)
     @test PSI.has_dataset(PSI.get_system_states(state), status_key)
-    em = get_emulation_problem_results(SimulationResults(sim))
-    @test _realized(em, "InjectorStatusParameter__RenewableDispatch", "WindBus1") ==
+    em = model_outputs(sim, "EM")
+    @test _realized(
+        em,
+        PA.ParameterName,
+        "InjectorStatusParameter__RenewableDispatch",
+        "WindBus1",
+    ) ==
           [ifelse(h in _PLANNED_STEPS, 0.0, 1.0) for h in 1:24]
     @test all(
         iszero,
-        _realized(em, "ActivePowerVariable__RenewableDispatch", "WindBus1")[_PLANNED_STEPS],
+        _realized(
+            em,
+            PA.VariableName,
+            "ActivePowerVariable__RenewableDispatch",
+            "WindBus1",
+        )[_PLANNED_STEPS],
     )
 end
 
 # The day-ahead models commit "Alta" at hours 7-8, with "Park City" online to pick up its
 # output; only the emulator's system schedules the outage there. The semi-continuous
 # feedforward's lower bound would hold Alta at its minimum unless it follows the emulator's
-# status. The simulation runs on the HDF store, which holds the emulator's statuses apart
-# from the simulation state.
+# status.
 @testset "An emulator-only outage on a committed thermal unit takes it out" begin
     out_steps = 7:8
     sim, status, _ = _run_planned_and_forced(
         ("EM",);
         planned_steps = out_steps,
         forced = false,
-        in_memory = false,
     )
     @test status == PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    results = SimulationResults(sim)
-    rolling = get_decision_problem_results(results, "D2")
-    on = read_realized_variable(rolling, OnVariable, ThermalStandard;
+    rolling = model_outputs(sim, "D2")
+    on = PA.read_realized(rolling, PA.VariableName(OnVariable, ThermalStandard);
         table_format = TableFormat.WIDE)
     @test all(x -> isapprox(x, 1.0; atol = 1e-6), on[out_steps, "Alta"])
-    em = get_emulation_problem_results(results)
-    @test _realized_alta(em, "InjectorStatusParameter__ThermalStandard") ==
+    em = model_outputs(sim, "EM")
+    @test _realized_alta(
+        em,
+        PA.ParameterName,
+        "InjectorStatusParameter__ThermalStandard",
+    ) ==
           [ifelse(h in out_steps, 0.0, 1.0) for h in 1:24]
-    @test all(iszero, _realized_alta(em, "ActivePowerVariable__ThermalStandard")[out_steps])
+    @test all(
+        iszero,
+        _realized_alta(em, PA.VariableName, "ActivePowerVariable__ThermalStandard")[out_steps],
+    )
 end
 
 # Schedules may differ by model: the day-ahead model "D1" builds on an outage at hours 20-22,
@@ -568,9 +601,9 @@ _day_ahead_alta(sim, key) =
     Float64.(
         only(
             values(
-                read_variable(
-                    get_decision_problem_results(SimulationResults(sim), "D1"),
-                    key;
+                PA.read_executions(
+                    model_outputs(sim, "D1"),
+                    PA.VariableName(key);
                     table_format = TableFormat.WIDE,
                 ),
             ),
@@ -581,7 +614,7 @@ _day_ahead_alta(sim, key) =
     )
 _day_ahead_alta_on(sim) = _day_ahead_alta(sim, "OnVariable__ThermalStandard")
 
-_rolling_results(sim) = get_decision_problem_results(SimulationResults(sim), "D2")
+_rolling_results(sim) = model_outputs(sim, "D2")
 
 @testset "Each model follows its own schedule when the schedules differ" begin
     sim, status, _ = _run_planned_and_forced(
@@ -596,17 +629,26 @@ _rolling_results(sim) = get_decision_problem_results(SimulationResults(sim), "D2
     @test all(iszero, day_ahead_on[_DAY_AHEAD_OUT])
     @test all(x -> isapprox(x, 1.0; atol = 1e-6), day_ahead_on[_UPDATED_OUT])
     rolling = _rolling_results(sim)
-    rolling_on = _realized(rolling, "OnVariable__ThermalStandard", "Alta")
+    rolling_on = _realized(rolling, PA.VariableName, "OnVariable__ThermalStandard", "Alta")
     @test all(iszero, rolling_on[_UPDATED_OUT])
-    em = get_emulation_problem_results(SimulationResults(sim))
+    em = model_outputs(sim, "EM")
     @test all(
         iszero,
-        _realized_alta(em, "ActivePowerVariable__ThermalStandard")[_UPDATED_OUT],
+        _realized_alta(em, PA.VariableName, "ActivePowerVariable__ThermalStandard")[_UPDATED_OUT],
     )
     updated_status = [Float64(!(h in _UPDATED_OUT)) for h in 1:24]
-    @test _realized(rolling, "InjectorStatusParameter__ThermalStandard", "Alta") ==
+    @test _realized(
+        rolling,
+        PA.ParameterName,
+        "InjectorStatusParameter__ThermalStandard",
+        "Alta",
+    ) ==
           updated_status
-    @test _realized_alta(em, "InjectorStatusParameter__ThermalStandard") == updated_status
+    @test _realized_alta(
+        em,
+        PA.ParameterName,
+        "InjectorStatusParameter__ThermalStandard",
+    ) == updated_status
 end
 
 # A commitment fixed from the day-ahead model yields to the rolling model's own outage. With
@@ -635,13 +677,13 @@ end
     @test status == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     day_ahead_on = _day_ahead_alta_on(sim)
     rolling = _rolling_results(sim)
-    rolling_on = _realized(rolling, "OnVariable__ThermalStandard", "Alta")
+    rolling_on = _realized(rolling, PA.VariableName, "OnVariable__ThermalStandard", "Alta")
     @test all(x -> isapprox(x, 1.0; atol = 1e-6), day_ahead_on[_UPDATED_OUT])
     for h in 1:24
         expected = ifelse(h in _UPDATED_OUT, 0.0, day_ahead_on[h])
         @test rolling_on[h] ≈ expected atol = 1e-6
     end
-    shed = read_realized_variable(rolling, "SystemBalanceSlackUp__System";
+    shed = PA.read_realized(rolling, PA.VariableName("SystemBalanceSlackUp__System");
         table_format = TableFormat.WIDE)[
         !,
         2,
@@ -671,8 +713,8 @@ end
             _day_ahead_alta(sim, "StartVariable__ThermalStandard"),
         ),
         (
-            _realized(rolling, "OnVariable__ThermalStandard", "Alta"),
-            _realized(rolling, "StartVariable__ThermalStandard", "Alta"),
+            _realized(rolling, PA.VariableName, "OnVariable__ThermalStandard", "Alta"),
+            _realized(rolling, PA.VariableName, "StartVariable__ThermalStandard", "Alta"),
         ),
     )
         @test all(iszero, on[out_steps])

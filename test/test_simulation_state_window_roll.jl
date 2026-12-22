@@ -158,7 +158,7 @@ function _run_window_roll_simulation(;
     empty!(WINDOW_ROLL_SNAPSHOTS)
     WINDOW_ROLL_SIM[] = sim
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     WINDOW_ROLL_SIM[] = nothing
     return copy(WINDOW_ROLL_SNAPSHOTS)
 end
@@ -306,17 +306,17 @@ end
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    em = get_emulation_problem_results(SimulationResults(sim))
-    status = read_realized_parameter(
+    em = model_outputs(sim, "EM")
+    status = PA.read_realized(
         em,
-        "AvailableStatusParameter__ThermalStandard";
+        PA.ParameterName("AvailableStatusParameter__ThermalStandard");
         table_format = TableFormat.WIDE,
     )
-    power = read_realized_variable(
+    power = PA.read_realized(
         em,
-        "ActivePowerVariable__ThermalStandard";
+        PA.VariableName("ActivePowerVariable__ThermalStandard");
         table_format = TableFormat.WIDE,
     )
     out = outage_time .< status.DateTime .<= outage_time + Hour(outage_hours)

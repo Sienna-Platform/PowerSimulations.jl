@@ -105,10 +105,9 @@ function run_fixed_forced_outage_sim_with_timeseries(;
     )
     build_out = build!(sim; console_level = Logging.Error)
     @test build_out == SimulationBuildStatus.BUILT
-    execute_out = execute!(sim; in_memory = true)
+    execute_out = execute!(sim)
     @test execute_out == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    results = SimulationResults(sim; ignore_status = true)
-    return results
+    return PA.load_simulation_outputs(get_outputs_folder(sim))
 end
 
 function run_events_simulation(;
@@ -120,7 +119,6 @@ function run_events_simulation(;
     uc_formulation,   #
     ed_formulation,
     feedforward,
-    in_memory,
     attach_events::Bool = true,
 )
     sys_em = deepcopy(sys_emulator)
@@ -236,11 +234,17 @@ function run_events_simulation(;
     )
     build_out = build!(sim; console_level = Logging.Error)
     @test build_out == SimulationBuildStatus.BUILT
-    execute_out = execute!(sim; in_memory = in_memory)
+    execute_out = execute!(sim)
     @test execute_out == IOM.RunStatus.SUCCESSFULLY_FINALIZED
-    results = SimulationResults(sim; ignore_status = true)
-    return results
+    return PA.load_simulation_outputs(get_outputs_folder(sim))
 end
+
+model_outputs(sim, name) =
+    PA.get_model_outputs(PA.load_simulation_outputs(get_outputs_folder(sim)), name)
+realized_variable(o, name) =
+    PA.read_realized(o, PA.VariableName(name); table_format = TableFormat.WIDE)
+realized_parameter(o, name) =
+    PA.read_realized(o, PA.ParameterName(name); table_format = TableFormat.WIDE)
 
 function test_event_results(;
     res,
@@ -250,36 +254,24 @@ function test_event_results(;
     expected_on_variable_recovery,
     test_reactive_power = false,
 )
-    em = get_emulation_problem_results(res)
-    p = read_realized_variable(
-        em,
-        "ActivePowerVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    count = read_realized_variable(
-        em,
-        "AvailableStatusChangeCountdownParameter__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    on = read_realized_variable(
-        em,
-        "OnVariable__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
-    status = read_realized_variable(
-        em,
-        "AvailableStatusParameter__ThermalStandard";
-        table_format = TableFormat.WIDE,
-    )
+    em = PA.get_model_outputs(res, "EM")
+    p = realized_variable(em, "ActivePowerVariable__ThermalStandard")
+    count =
+        realized_parameter(em, "AvailableStatusChangeCountdownParameter__ThermalStandard")
+    # The dispatch emulator has no commitment variable; the hourly model "D2" produces it.
+    on = realized_variable(PA.get_model_outputs(res, "D2"), "OnVariable__ThermalStandard")
+    status = realized_parameter(em, "AvailableStatusParameter__ThermalStandard")
 
+    resolution = p[2, :DateTime] - p[1, :DateTime]
     outage_ix = indexin([outage_time], p[!, :DateTime])[1]
-    outage_length_ix = Int64((Hour(1) / em.resolution) * outage_length)
-    on_recover_ix = indexin([expected_on_variable_recovery], p[!, :DateTime])[1]
+    outage_length_ix = Int64((Hour(1) / resolution) * outage_length)
+    on_outage_ix = indexin([outage_time], on[!, :DateTime])[1]
+    on_recover_ix = indexin([expected_on_variable_recovery], on[!, :DateTime])[1]
     p_recover_ix = indexin([expected_power_recovery], p[!, :DateTime])[1]
     #Test condition at time of outage
     @test count[outage_ix, "Alta"] == 0.0
     @test status[outage_ix, "Alta"] == 1.0
-    @test on[outage_ix, "Alta"] == 1.0
+    @test on[on_outage_ix, "Alta"] == 1.0
     @test p[outage_ix, "Alta"] != 0.0
     #Test condition during outage
     @test count[(outage_ix + 1):(outage_ix + outage_length_ix), "Alta"] ==
@@ -299,11 +291,7 @@ function test_event_results(;
     @test isapprox(on[on_recover_ix, "Alta"], 1.0; atol = 1e-5)
     @test !isapprox(p[p_recover_ix, "Alta"], 0.0; atol = 1e-5)
     if test_reactive_power == true
-        q = read_realized_variable(
-            em,
-            "ReactivePowerVariable__ThermalStandard";
-            table_format = TableFormat.WIDE,
-        )
+        q = realized_variable(em, "ReactivePowerVariable__ThermalStandard")
         @test isapprox(
             q[(outage_ix + 1):(p_recover_ix - 1), "Alta"],
             zeros(length_p_zero);
