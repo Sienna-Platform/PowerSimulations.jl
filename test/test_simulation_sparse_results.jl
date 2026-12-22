@@ -1,6 +1,6 @@
 # A result held in a `SparseAxisArray` container, such as the reserve provision of the
-# stepwise-cost (ORDC) reserves, reaches the stores and the exports as a dense array with one
-# row per time step.
+# stepwise-cost (ORDC) reserves, reaches the outputs file as a dense array with one row per
+# time step.
 
 function _ordc_reserve_system()
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
@@ -24,31 +24,24 @@ function _ordc_simulation(sys)
     return sim
 end
 
-_sparse_reserve_names(results) =
-    filter(n -> startswith(n, "ActivePowerReserveVariable"), list_variable_names(results))
-
-# Sparse reserve results read back and export with one row per step.
-@testset "Sparse reserve results (in memory: $(in_memory))" for in_memory in (true, false)
+# Sparse reserve results read back with one row per step.
+@testset "Sparse reserve results" begin
     sys = _ordc_reserve_system()
     horizon = PSY.get_forecast_horizon(sys) ÷ PSY.get_time_series_resolutions(sys)[1]
     sim = _ordc_simulation(sys)
-    exports = [OptimizationProblemOutputsExport("UC"; store_all_variables = true)]
-    @test execute!(sim; in_memory = in_memory, exports = exports) ==
-          PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    results = get_decision_problem_results(SimulationResults(sim), "UC")
-    names = _sparse_reserve_names(results)
-    @test !isempty(names)
-    for name in names, df in values(read_variable(results, name))
-        @test length(unique(df.DateTime)) == horizon
-        @test !any(isnan, df.value)
-    end
-
-    variables_dir = joinpath(PSI.get_results_dir(sim), "UC", "variables")
-    files = filter(f -> startswith(f, "ActivePowerReserveVariable"), readdir(variables_dir))
-    @test !isempty(files)
-    for file in files
-        df = CSV.read(joinpath(variables_dir, file), DataFrames.DataFrame)
-        @test DataFrames.nrow(df) == horizon
-        @test issorted(df.DateTime) && allunique(df.DateTime)
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    uc = model_outputs(sim, "UC")
+    reserve_names = filter(
+        startswith("ActivePowerReserveVariable"),
+        PA.list_dataset_names(uc, PA.VariableName),
+    )
+    @test !isempty(reserve_names)
+    for name in reserve_names
+        executions = PA.read_executions(uc, PA.VariableName(name))
+        @test length(executions) == 2
+        for df in values(executions)
+            @test length(unique(df.DateTime)) == horizon
+            @test !any(isnan, df.value)
+        end
     end
 end

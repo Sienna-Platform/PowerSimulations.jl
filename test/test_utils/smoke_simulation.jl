@@ -9,6 +9,7 @@ using HiGHS
 using Dates
 using Logging
 import PowerSystemCaseBuilder: PSITestSystems
+import PowerAnalytics as PA
 const PSI = PowerSimulations
 
 c_sys5_uc = build_system(PSITestSystems, "c_sys5_uc")
@@ -59,12 +60,12 @@ build_out = build!(sim; console_level = Logging.Error)
 exec_out = execute!(sim; enable_progress_bar = false)
 @assert exec_out == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-results = SimulationResults(sim)
-ed = get_decision_problem_results(results, "ED")
-df = read_realized_variable(ed, "ActivePowerVariable__ThermalStandard")
+outputs = PA.load_simulation_outputs(get_outputs_folder(sim))
+ed = PA.get_model_outputs(outputs, "ED")
+df = PA.read_realized(ed, PA.VariableName(ActivePowerVariable, ThermalStandard))
 # c_sys5_ed's default load forecast carries 5-minute look-ahead points, so ED dispatches
 # (and realizes) every 5 minutes: 2 days * 24h * 12 (5-min steps/hour) = 576 timestamps,
-# in PSI's default long table format (one row per component per timestamp) times the 5
+# in the default long table format (one row per component per timestamp) times the 5
 # ThermalStandard units in c_sys5_ed = 2880 rows.
 @assert size(df, 1) == 2880
 println("smoke OK: ", size(df))

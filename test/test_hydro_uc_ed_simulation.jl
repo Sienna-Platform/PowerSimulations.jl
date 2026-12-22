@@ -49,12 +49,6 @@ function _model_container(sim, name::Symbol)
     return IOM.get_optimization_container(model)
 end
 
-function _model_results(sim, name::String, sys::PSY.System)
-    results = get_decision_problem_results(SimulationResults(sim), name)
-    set_system!(results, sys)
-    return results
-end
-
 function _pump_template(formulation)
     template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
@@ -110,20 +104,16 @@ end
         "pump_uc_ed_sim",
     )
 
-    status = read_realized_variable(
-        _model_results(sim, "UC", sys_uc),
-        "OnVariable__HydroPumpTurbine",
-    )[
-        !,
-        "value",
-    ]
-    power = read_realized_variable(
-        _model_results(sim, "ED", sys_ed),
-        "ActivePowerVariable__HydroPumpTurbine",
-    )[
-        !,
-        "value",
-    ]
+    status =
+        PA.read_realized(
+            model_outputs(sim, "UC"),
+            PA.VariableName(OnVariable, HydroPumpTurbine),
+        ).value
+    power =
+        PA.read_realized(
+            model_outputs(sim, "ED"),
+            PA.VariableName(ActivePowerVariable, HydroPumpTurbine),
+        ).value
     base_power = PSY.get_base_power(sys_ed)
     @test length(power) == 48
     if iszero(uc_cost)
@@ -191,21 +181,11 @@ end
         ),
     )
 
-    wide = (; table_format = TableFormat.WIDE)
-    uc_power = read_realized_variable(
-        _model_results(sim, "UC", sys_uc),
-        "ActivePowerVariable__HydroTurbine";
-        wide...,
-    )
-    ed_results = _model_results(sim, "ED", sys_ed)
-    ed_power =
-        read_realized_variable(ed_results, "ActivePowerVariable__HydroTurbine"; wide...)
-    limit =
-        read_realized_parameter(
-            ed_results,
-            "EnergyLimitParameter__HydroTurbine";
-            wide...,
-        )
+    ed = model_outputs(sim, "ED")
+    uc_power =
+        realized_variable(model_outputs(sim, "UC"), "ActivePowerVariable__HydroTurbine")
+    ed_power = realized_variable(ed, "ActivePowerVariable__HydroTurbine")
+    limit = realized_parameter(ed, "EnergyLimitParameter__HydroTurbine")
     names = PSY.get_name.(get_components(HydroTurbine, sys_ed))
     @test nrow(uc_power) == 48
     @test nrow(ed_power) == 48 * 12
@@ -273,14 +253,12 @@ end
         ),
     )
 
-    key = "TotalHydroFlowRateReservoirOutgoing__HydroReservoir"
-    uc_outflow = read_realized_expression(_model_results(sim, "UC", sys_uc), key)
-    ed_results = _model_results(sim, "ED", sys_ed)
-    ed_outflow = read_realized_expression(ed_results, key)
-    budget = read_realized_parameter(
-        ed_results,
-        "WaterLevelBudgetParameter__HydroReservoir",
-    )
+    key = PA.ExpressionName(TotalHydroFlowRateReservoirOutgoing, HydroReservoir)
+    ed = model_outputs(sim, "ED")
+    uc_outflow = PA.read_realized(model_outputs(sim, "UC"), key)
+    ed_outflow = PA.read_realized(ed, key)
+    budget =
+        PA.read_realized(ed, PA.ParameterName(WaterLevelBudgetParameter, HydroReservoir))
     @test nrow(uc_outflow) == nrow(ed_outflow) == nrow(budget) == 48
     @test all(ed_outflow[!, "value"] .<= uc_outflow[!, "value"] .+ 1e-6)
     @test all(isapprox.(budget[!, "value"], uc_outflow[!, "value"]; atol = 1e-6))
@@ -335,20 +313,16 @@ end
         ),
     )
 
-    status = read_realized_variable(
-        _model_results(sim, "UC", sys_uc),
-        "OnVariable__HydroDispatch",
-    )[
-        !,
-        "value",
-    ]
-    power = read_realized_variable(
-        _model_results(sim, "ED", sys_ed),
-        "ActivePowerVariable__HydroDispatch",
-    )[
-        !,
-        "value",
-    ]
+    status =
+        PA.read_realized(
+            model_outputs(sim, "UC"),
+            PA.VariableName(OnVariable, HydroDispatch),
+        ).value
+    power =
+        PA.read_realized(
+            model_outputs(sim, "ED"),
+            PA.VariableName(ActivePowerVariable, HydroDispatch),
+        ).value
     @test length(status) == length(power) == 48
     @test 0 < sum(status) < length(status)
     for (on, p) in zip(status, power)

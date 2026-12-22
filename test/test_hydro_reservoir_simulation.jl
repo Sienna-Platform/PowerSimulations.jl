@@ -48,14 +48,12 @@
     )
     step2_ic_value = IOM.get_condition(ic)
 
-    results = SimulationResults(sim)
-    uc_results = get_decision_problem_results(results, "UC")
-    set_system!(uc_results, sys)
-    volume = read_realized_variable(
-        uc_results,
-        "HydroReservoirVolumeVariable__HydroReservoir",
+    volume = PA.read_realized(
+        model_outputs(sim, "UC"),
+        PA.VariableName(HydroReservoirVolumeVariable, HydroReservoir),
     )
-    step1_last_volume = volume[24, "value"]
+    # The model holds the volume in km3; PowerAnalytics reads it in m3.
+    step1_last_volume = volume[24, "value"] / 1e9
 
     @test isapprox(step2_ic_value, step1_last_volume; atol = 1e-6)
 end
@@ -90,9 +88,8 @@ end
 function _test_initial_power_update(sim, decision_model, sys, ::Type{T}) where {T}
     container = IOM.get_optimization_container(decision_model)
     ic = only(IOM.get_initial_condition(container, POM.DevicePower(), T))
-    ed_results = get_decision_problem_results(SimulationResults(sim), "ED")
-    set_system!(ed_results, sys)
-    power = read_realized_variable(ed_results, "ActivePowerVariable__$(nameof(T))")
+    power =
+        PA.read_realized(model_outputs(sim, "ED"), PA.VariableName(ActivePowerVariable, T))
     last_power = power[24, "value"] / PSY.get_base_power(sys)
     @test isapprox(IOM.get_condition(ic), last_power; atol = 1e-6)
     return last_power
@@ -142,10 +139,9 @@ function _energy_reservoir_two_steps(; inflow = nothing, budget = nothing, targe
     sim, model = _two_step_simulation(template, sys, "hydro_energy_sim")
     # Parameters are updated in place, not rebuilt.
     @test !IOM.get_rebuild_model(model)
-    results = get_decision_problem_results(SimulationResults(sim), "ED")
-    set_system!(results, sys)
-    energy = read_realized_variable(results, "EnergyVariable__HydroReservoir")[!, "value"]
-    power = read_realized_variable(results, "ActivePowerVariable__HydroTurbine")[!, "value"]
+    ed = model_outputs(sim, "ED")
+    energy = PA.read_realized(ed, PA.VariableName(EnergyVariable, HydroReservoir)).value
+    power = PA.read_realized(ed, PA.VariableName(ActivePowerVariable, HydroTurbine)).value
     return (; sys, model, energy, power)
 end
 
@@ -255,10 +251,10 @@ const _PUMP_GENERATION_COSTS = (1.0e4, 0.0)
     ic = only(
         IOM.get_initial_condition(container, DeviceReservationStatus(), HydroPumpTurbine),
     )
-    ed_results = get_decision_problem_results(SimulationResults(sim), "ED")
-    set_system!(ed_results, sys)
-    reservation =
-        read_realized_variable(ed_results, "ReservationVariable__HydroPumpTurbine")
+    reservation = PA.read_realized(
+        model_outputs(sim, "ED"),
+        PA.VariableName(ReservationVariable, HydroPumpTurbine),
+    )
     @test isapprox(IOM.get_condition(ic), reservation[24, "value"]; atol = 1e-6)
     @test isapprox(IOM.get_condition(ic), iszero(cost) ? 1.0 : 0.0; atol = 1e-6)
 end

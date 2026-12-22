@@ -31,9 +31,10 @@
     @test execute!(sim; enable_progress_bar = false) ==
           PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    sim_res = SimulationResults(sim)
-    res = get_decision_problem_results(sim_res, "UC")
-    fuel_param = read_parameter(res, PSI.FuelCostParameter, PSY.ThermalStandard)
+    fuel_param = PA.read_executions(
+        model_outputs(sim, "UC"),
+        PA.ParameterName(PSI.FuelCostParameter, PSY.ThermalStandard),
+    )
     @test length(fuel_param) == length(windows)
 
     thermal_name = PSY.get_name(thermal)
