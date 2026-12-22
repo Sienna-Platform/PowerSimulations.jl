@@ -184,10 +184,12 @@ function _add_window_reserve_offers!(sys, reserve;
     horizon_count = IS.get_horizon_count(
         PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
     initial_times = collect(PSY.get_forecast_initial_times(sys))
-    units = [g for g in get_components(ThermalStandard, sys) if reserve in PSY.get_services(g)]
+    units =
+        [g for g in get_components(ThermalStandard, sys) if reserve in PSY.get_services(g)]
     for (i, g) in enumerate(units)
         energy_slope = PSY.get_proportional_term(
-            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))))
+            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))),
+        )
         set_operation_cost!(
             g,
             MarketBidCost(;
@@ -496,4 +498,32 @@ end
     IOM.advance_execution_count!(model)
     @test_throws "for Reserve1 is non-convex at time step 1" PSI.update_parameters!(
         model, PSI.SimulationState())
+end
+
+@testset "Repeated in-place reserve offer updates keep only the current slope" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    # Slopes 10 and 15 in the first window, then 20, 30 and 40.
+    units = _add_window_reserve_offers!(sys, reserve;
+        later = _ -> PiecewiseStepData([0.0, 30.0, 60.0, 100.0], [20.0, 30.0, 40.0]))
+    name = get_name(first(units))
+    model = DecisionModel(_reserve_offer_template(), sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    container = PSI.get_optimization_container(model)
+    blocks =
+        PSI.get_variable(container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    objective_slopes() = [
+        JuMP.coefficient(
+            JuMP.objective_function(PSI.get_jump_model(model)),
+            blocks["Reserve1", name, k, 1],
+        ) / get_base_power(sys) for k in 1:3
+    ]
+    @test objective_slopes() ≈ [10.0, 15.0, 0.0]
+    IOM.advance_execution_count!(model)
+    for _ in 1:2
+        PSI.update_parameters!(model, PSI.SimulationState())
+        @test objective_slopes() ≈ [20.0, 30.0, 40.0]
+    end
 end
