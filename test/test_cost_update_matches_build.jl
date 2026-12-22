@@ -414,13 +414,13 @@ function _two_window_plain_system(first_curve, later_curve)
     return sys
 end
 
-function _no_min_model(sys)
+function _no_min_model(sys; rebuild_model = false)
     template = POM.PowerOperationsProblemTemplate(
         NetworkModel(CopperPlateNetworkModel; use_slacks = true))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer,
-        horizon = Hour(24), interval = Hour(24))
+        horizon = Hour(24), interval = Hour(24), rebuild_model = rebuild_model)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
@@ -445,6 +445,17 @@ end
     model = _no_min_model(_two_window_plain_system(convex_from_zero, non_convex))
     @test_throws "Plain cost curve for ThermalStandard Park City is non-convex at time step 1" PSI.update_parameters!(
         model, PSI.SimulationState())
+end
+
+@testset "Offer update of a model that rebuilds checks the curvature of each new window" begin
+    convex_from_zero = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    non_convex = PiecewiseStepData([0.0, 120.0, 170.0], [20.0, 10.0])
+    for make_system in (_two_window_offer_system, _two_window_plain_system)
+        model = _no_min_model(
+            make_system(convex_from_zero, non_convex); rebuild_model = true)
+        @test_throws "Park City is non-convex at time step 1" PSI.update_parameters!(
+            model, PSI.SimulationState())
+    end
 end
 
 # A built model whose demand curve reserve moves to `later_curve` in the second window.
