@@ -65,7 +65,9 @@ end
 function _unused_fuel_cost_operation_cost(unit::PSY.ThermalStandard, kind::Symbol)
     kind == :market_bid || return PSY.ThermalGenerationCost(;
         variable_operation_cost = if kind == :static_fuel
-            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0, u"USD" / PSY.MMBtu)
+            PSY.EnergyInputCurve(PSY.LinearCurve(1.0, 5.0), PSY.MMBtu, 3.0,
+                u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL)
         else
             PSY.CostCurve(PSY.LinearCurve(15.0))
         end,
