@@ -1,4 +1,7 @@
 [deps]
+InfrastructureOutputSchemas = "4c5cfe00-742f-4387-a1ed-0db451bc13e6"
+PowerOutputSchemas = "7500e09f-30c4-43c4-8caa-f20255187fa3"
+PowerAnalytics = "56ce1300-00bc-47e4-ba8c-b166ccc19f51"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 CSV = "336ed68f-0bac-5ca0-87d4-7b16caf5d00b"
 DataFrames = "a93c6f00-e57d-5684-b7b6-d8193f3e46c0"
@@ -32,17 +35,20 @@ UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 
 [sources]
 PowerSimulations = {path = ".."}
-InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl", rev = "IS4"}
-InfrastructureOptimizationModels = {url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl", rev = "main"}
-PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl", rev = "psy6"}
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl", rev = "mb/outputs-psi"}
+InfrastructureOptimizationModels = {url = "https://github.com/Sienna-Platform/InfrastructureOptimizationModels.jl", rev = "mb/outputs-psi"}
+PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl", rev = "mb/outputs-psi"}
 PowerNetworkMatrices = {url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", rev = "psy6", subdir = "PowerNetworkMatrices.jl"}
 PowerMatricesCore = {url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl", rev = "psy6", subdir = "PowerMatricesCore.jl"}
-PowerOperationsModels = {url = "https://github.com/Sienna-Platform/PowerOperationsModels.jl", rev = "main"}
+PowerOperationsModels = {url = "https://github.com/Sienna-Platform/PowerOperationsModels.jl", rev = "mb/outputs-psi"}
 PowerSystemCaseBuilder = {url = "https://github.com/Sienna-Platform/PowerSystemCaseBuilder.jl", rev = "psy6"}
 PowerFlows = {url = "https://github.com/Sienna-Platform/PowerFlows.jl", rev = "jd/outputs"}
 # PSB depends on these off the psy6 branch; not registered there yet.
 PowerFlowFileParser = {url = "https://github.com/Sienna-Platform/PowerFlowFileParser.jl", rev = "psy6"}
 PowerTableDataParser = {url = "https://github.com/NLR-Sienna/PowerTableDataParser.jl", rev = "psy6"}
+InfrastructureOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "mb/outputs-written-status", subdir = "InfrastructureOutputSchemas.jl"}
+PowerOutputSchemas = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "mb/outputs-written-status", subdir = "PowerOutputSchemas.jl"}
+PowerAnalytics = {url = "https://github.com/Sienna-Platform/PowerAnalytics.jl", rev = "mb/outputs-psi"}
 
 [compat]
 # HiGHS 1.16 (HiGHS.jl 1.27) can report a worse solution as optimal when given a MIP start:
