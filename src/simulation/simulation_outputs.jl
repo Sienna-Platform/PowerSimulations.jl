@@ -106,7 +106,8 @@ function _outputs_document_check(sim::Simulation)
 end
 
 function _open_simulation_outputs(sim::Simulation)
-    outputs_dir = get_outputs_folder(sim)
+    # Partition setup opens the file before the build status is `BUILT`.
+    outputs_dir = sim.internal.outputs_dir
     w = IS.open_outputs_writer(
         outputs_dir,
         _outputs_document(sim);

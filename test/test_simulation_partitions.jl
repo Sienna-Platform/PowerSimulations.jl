@@ -57,16 +57,217 @@ end
     )
 end
 
-@testset "Test simulation partitions" begin
-    sim_dir = mktempdir()
-    script = joinpath(BASE_DIR, "test", "run_partitioned_simulation.jl")
-    include(script)
+@testset "Partition ranges follow the valid steps" begin
+    results =
+        PSI.SimulationPartitionResults("unused", "sim", SimulationPartitions(365, 7, 1))
+    @test PSI._partition_ranges(results, 1, 365 * 24) == (1:168, 1)
+    @test PSI._partition_ranges(results, 2, 365 * 24) == (25:192, 169)
+    @test PSI._partition_ranges(results, 53, 365 * 24) == (25:48, 8737)
+end
 
+include(joinpath(BASE_DIR, "test", "run_partitioned_simulation.jl"))
+
+_outputs_status(outputs_dir) =
+    IS.get_status(IS.read_outputs_document(joinpath(outputs_dir, "outputs.json")))
+
+@testset "Join of a partitioned simulation" begin
+    dir = mktempdir()
+    run_cli(args...) = PSI.process_simulation_partition_cli_args(
+        build_simulation,
+        execute_simulation,
+        args...,
+    )
+    run_cli(
+        "setup",
+        "--simulation-name=partitioned",
+        "--num-steps=3",
+        "--num-period-steps=1",
+        "--num-overlap-steps=1",
+        "--output-dir=$dir",
+    )
+    for i in 1:3
+        run_cli(
+            "execute",
+            "--simulation-name=partitioned",
+            "--index=$i",
+            "--output-dir=$dir",
+        )
+    end
+
+    base = joinpath(dir, "partitioned")
+    main = get_outputs_folder(dir, "partitioned")
+    part(i) = PSI._partition_outputs_folder(PSI.SimulationPartitionResults(base), i)
+    main_status() = _outputs_status(main)
+    snapshot = joinpath(dir, "main-snapshot")
+    cp(main, snapshot)
+    function restore_main()
+        rm(main; recursive = true)
+        cp(snapshot, main)
+        return
+    end
+    aside(file) = file * ".aside"
+
+    @testset "Setup leaves the main file RUNNING with its bundles" begin
+        @test main_status() == PSI.RunStatus.RUNNING
+        doc = IS.read_outputs_document(joinpath(main, "outputs.json"))
+        @test all(isdir(joinpath(main, d)) for d in values(IS.get_systems(doc)))
+        # Both PTDF models declare `network_factors`. The join below finalizes the file only
+        # when setup wrote them, since finalize! requires every declared attachment.
+        @test all(!isempty(IS.get_attachments(m)) for m in IS.get_models(doc))
+    end
+
+    @testset "A partition with other contents than the main file is refused" begin
+        read_main() = IS.read_outputs_document(joinpath(main, "outputs.json"))
+        @test isnothing(PSI._check_partition_contents(read_main(), read_main(), 2))
+
+        no_model = read_main()
+        removed_model = IS.get_name(pop!(IS.get_models(no_model)))
+        no_dataset = read_main()
+        removed_dataset =
+            IS.get_name(pop!(IS.get_datasets(first(IS.get_models(no_dataset)))))
+        no_table = read_main()
+        removed_table = IS.get_name(pop!(IS.get_tables(first(IS.get_models(no_table)))))
+        for (partition, removed) in (
+            (no_model, removed_model),
+            (no_dataset, removed_dataset),
+            (no_table, removed_table),
+        )
+            for (merged, source) in ((read_main(), partition), (partition, read_main()))
+                e = try
+                    PSI._check_partition_contents(merged, source, 2)
+                catch e
+                    e
+                end
+                @test e isa ErrorException
+                @test occursin("index = 2", e.msg)
+                @test occursin(removed, e.msg)
+            end
+        end
+    end
+
+    @testset "A join copies each partition's valid steps" begin
+        @test PSI.join_simulation(base) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+        @test main_status() == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+        merged_outputs = PA.load_simulation_outputs(main)
+        for i in 1:3
+            source_outputs = PA.load_simulation_outputs(part(i))
+            step_start = DateTime("2024-01-01T00:00:00") + Day(i - 1)
+            for (name, per_step) in (("UC", 1), ("ED", 24))
+                merged = PA.get_model_outputs(merged_outputs, name)
+                source = PA.get_model_outputs(source_outputs, name)
+                for dataset in PA.list_dataset_names(merged, PA.VariableName)
+                    key = PA.VariableName(dataset)
+                    m = PA.read_executions(merged, key; table_format = TableFormat.WIDE)
+                    p = PA.read_executions(source, key; table_format = TableFormat.WIDE)
+                    starts =
+                        filter(t -> step_start <= t < step_start + Day(1), collect(keys(m)))
+                    @test length(starts) == per_step
+                    for t in starts
+                        @test isequal(m[t], p[t])
+                    end
+                end
+            end
+        end
+    end
+
+    @testset "A refused join leaves the main file RUNNING, then a join with skip_failures ends FAILED" begin
+        restore_main()
+        document = joinpath(part(2), "outputs.json")
+        mv(document, aside(document))
+        h5 = joinpath(main, "outputs.h5")
+        before = mtime(h5)
+        @test_throws ErrorException PSI.join_simulation(base)
+        @test main_status() == PSI.RunStatus.RUNNING
+        @test mtime(h5) == before
+        @test PSI.join_simulation(base; skip_failures = true) == PSI.RunStatus.FAILED
+        @test main_status() == PSI.RunStatus.FAILED
+        reader = IS.open_outputs_reader(main)
+        written, skipped = IS.PartStatus.WRITTEN, IS.PartStatus.SKIPPED
+        for (name, per_step) in (("UC", 1), ("ED", 24)),
+            dataset in IS.get_datasets(IS.get_model(reader, name))
+
+            @test IS.read_part_status(reader, name, IS.get_name(dataset)) == vcat(
+                fill(written, per_step),
+                fill(skipped, per_step),
+                fill(written, per_step),
+            )
+        end
+    end
+
+    @testset "The join command fails on failed partitions, with or without --skip-failures" begin
+        restore_main()
+        cli_args = ("join", "--simulation-name=partitioned", "--output-dir=$dir")
+        @test_throws ErrorException run_cli(cli_args...)
+        @test main_status() == PSI.RunStatus.RUNNING
+        # The command must fail even with --skip-failures so that scripts detect the failure,
+        # but only after merging the results of the successful jobs.
+        @test_throws ErrorException run_cli(cli_args..., "--skip-failures")
+        @test main_status() == PSI.RunStatus.FAILED
+
+        # Options must be rejected if they have an invalid value or are missing a required
+        # value.
+        for invalid_option in ("--skip-failures=maybe", "--simulation-name")
+            @test_throws ErrorException PSI.process_simulation_partition_cli_args(
+                build_simulation,
+                execute_simulation,
+                cli_args...,
+                invalid_option,
+            )
+        end
+
+        # Option values may contain '=': only the first '=' separates the name from the
+        # value. The parse succeeds and the failure comes from the nonexistent simulation
+        # named "a=b", not from option parsing.
+        parse_err = try
+            PSI.process_simulation_partition_cli_args(
+                build_simulation,
+                execute_simulation,
+                "join",
+                "--simulation-name=a=b",
+                "--output-dir=$dir",
+            )
+            nothing
+        catch e
+            e
+        end
+        @test parse_err !== nothing
+        @test !occursin("Invalid option", sprint(showerror, parse_err))
+    end
+
+    @testset "A partition file that cannot be opened is skipped only with skip_failures" begin
+        document = joinpath(part(2), "outputs.json")
+        mv(aside(document), document)
+        restore_main()
+        h5 = joinpath(part(3), "outputs.h5")
+        mv(h5, aside(h5))
+        @test_throws ArgumentError PSI.join_simulation(base)
+        @test main_status() == PSI.RunStatus.FAILED
+        restore_main()
+        @test PSI.join_simulation(base; skip_failures = true) == PSI.RunStatus.FAILED
+        @test main_status() == PSI.RunStatus.FAILED
+        mv(aside(h5), h5)
+    end
+
+    @testset "An unreadable partition status propagates" begin
+        restore_main()
+        document = joinpath(part(3), "outputs.json")
+        mv(document, aside(document))
+        write(document, "not JSON")
+        @test_throws Exception PSI.join_simulation(base)
+        @test_throws Exception PSI.join_simulation(base; skip_failures = true)
+        @test main_status() == PSI.RunStatus.RUNNING
+        mv(aside(document), document; force = true)
+        @test PSI.join_simulation(base) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    end
+end
+
+@testset "A parallel run joins into one file matching a regular run" begin
+    sim_dir = mktempdir()
     partition_name = "partitioned"
     run_parallel_simulation(
         build_simulation,
         execute_simulation;
-        script = script,
+        script = joinpath(BASE_DIR, "test", "run_partitioned_simulation.jl"),
         output_dir = sim_dir,
         name = partition_name,
         num_steps = 3,
@@ -77,6 +278,8 @@ end
         exeflags = "--project=test",
         force = true,
     )
+    partitioned_folder = get_outputs_folder(sim_dir, partition_name)
+    @test _outputs_status(partitioned_folder) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
     regular_name = "regular"
     regular_sim = build_simulation(
@@ -88,309 +291,43 @@ end
     )
     @test execute_simulation(regular_sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    regular_results = SimulationResults(sim_dir, regular_name)
-    partitioned_results = SimulationResults(sim_dir, partition_name)
+    regular_outputs = PA.load_simulation_outputs(get_outputs_folder(sim_dir, regular_name))
+    partitioned_outputs = PA.load_simulation_outputs(partitioned_folder)
+    # The realized values of the regular run's only step keep the full horizon, so compare
+    # the day that both runs realize.
+    function read_day(outputs, key)
+        df = PA.read_realized(outputs, key; table_format = TableFormat.WIDE)
+        day_start = DateTime("2024-01-02T00:00:00")
+        return df[day_start .<= df.DateTime .< day_start + Day(1), :]
+    end
 
-    functions = (
-        read_realized_aux_variables,
-        read_realized_expressions,
-        read_realized_parameters,
-        read_realized_variables,
-    )
     key_strings_to_skip = ("Flow", "On", "Off", "Shut", "Start", "Stop")
-    for name in ("ED", "UC")
-        regular_model_results = get_decision_problem_results(regular_results, name)
-        partitioned_model_results = get_decision_problem_results(partitioned_results, name)
+    for name in ("ED", "UC"),
+        T in (PA.VariableName, PA.AuxVariableName, PA.ParameterName, PA.ExpressionName)
 
-        for func in functions
-            regular = func(regular_model_results; table_format = TableFormat.WIDE)
-            partitioned = func(partitioned_model_results; table_format = TableFormat.WIDE)
-            @test sort(collect(keys(regular))) == sort(collect(keys(partitioned)))
-            for key in keys(regular)
-                t_start = regular[key][1, 1]
-                t_end = regular[key][end, 1]
-                rdf = regular[key]
-                pdf = partitioned[key]
-                pdf = pdf[(pdf.DateTime .>= t_start) .& (pdf.DateTime .<= t_end), :]
-                @test nrow(rdf) == nrow(pdf)
-                @test ncol(rdf) == ncol(pdf)
-                skip = false
-                for key_string_to_skip in key_strings_to_skip
-                    if occursin(key_string_to_skip, key)
-                        skip = true
-                        break
-                    end
-                end
-                skip && continue
-                r_sum = 0
-                p_sum = 0
-                atol =
-                    if (
-                        occursin("ProductionCostExpression", key) ||
-                        occursin("FuelCostExpression__ThermalStandard", key)
-                    )
-                        11000
-                    else
-                        1e-6
-                    end
-                for i in 2:ncol(rdf)
-                    r_sum += sum(rdf[!, i])
-                    p_sum += sum(pdf[!, i])
-                end
-                if !isapprox(r_sum, p_sum; atol = atol)
-                    @error "Mismatch" r_sum p_sum key
-                end
-                @test isapprox(r_sum, p_sum, atol = atol)
+        regular = PA.get_model_outputs(regular_outputs, name)
+        partitioned = PA.get_model_outputs(partitioned_outputs, name)
+        datasets = PA.list_dataset_names(regular, T)
+        @test datasets == PA.list_dataset_names(partitioned, T)
+        for dataset in datasets
+            rdf = read_day(regular, T(dataset))
+            pdf = read_day(partitioned, T(dataset))
+            @test nrow(rdf) > 0
+            @test rdf.DateTime == pdf.DateTime
+            @test names(rdf) == names(pdf)
+            any(s -> occursin(s, dataset), key_strings_to_skip) && continue
+            if occursin("ProductionCostExpression", dataset) ||
+               occursin("FuelCostExpression__ThermalStandard", dataset)
+                atol = 11000
+            else
+                atol = 1e-6
             end
-        end
-    end
-
-    base_dir = joinpath(sim_dir, partition_name)
-    partition_results = PSI.SimulationPartitionResults(base_dir)
-    num_partitions = get_num_partitions(partition_results.partitions)
-
-    function compare_store_dataset(index, src_dataset, dst_dataset, step_dim)
-        step_range = PSI.get_absolute_step_range(partition_results.partitions, index)
-        per_step = size(src_dataset, step_dim) ÷ length(step_range)
-        valid_range = PSI._valid_step_range(partition_results, index)
-        len = length(valid_range) * per_step
-        src_start = 1 + per_step * (first(valid_range) - first(step_range))
-        dst_start = 1 + per_step * (first(valid_range) - 1)
-        src_range = src_start:(src_start + len - 1)
-        dst_range = dst_start:(dst_start + len - 1)
-        src_indexes = ntuple(d -> d == step_dim ? src_range : Colon(), ndims(src_dataset))
-        dst_indexes = ntuple(d -> d == step_dim ? dst_range : Colon(), ndims(dst_dataset))
-        @test isequal(dst_dataset[dst_indexes...], src_dataset[src_indexes...])
-    end
-
-    function compare_store_group(index, partition_store, merged_store, group_path, step_dim)
-        @test sort(collect(keys(partition_store[group_path]))) ==
-              sort(collect(keys(merged_store[group_path])))
-        for dst_dataset in merged_store[group_path]
-            name = PSI.HDF5.name(dst_dataset)
-            endswith(name, "__columns") && continue
-            compare_store_dataset(
-                index,
-                partition_store[name],
-                dst_dataset,
-                step_dim(dst_dataset),
-            )
-        end
-    end
-
-    PSI.HDF5.h5open(PSI._store_path(partition_results), "r") do merged_store
-        for index in 1:num_partitions
-            PSI.HDF5.h5open(
-                joinpath(
-                    PSI._partition_path(partition_results, index),
-                    PSI._store_subpath(),
-                ),
-                "r",
-            ) do partition_store
-                @test sort(collect(keys(partition_store["simulation/decision_models"]))) ==
-                      sort(collect(keys(merged_store["simulation/decision_models"])))
-                for merged_group in merged_store["simulation/decision_models"]
-                    group_path = PSI.HDF5.name(merged_group)
-                    for output_type in string.(PSI.STORE_CONTAINERS)
-                        compare_store_group(
-                            index,
-                            partition_store,
-                            merged_store,
-                            "$group_path/$output_type",
-                            ndims,
-                        )
-                    end
-                    compare_store_dataset(
-                        index,
-                        partition_store["$group_path/optimizer_stats"],
-                        merged_store["$group_path/optimizer_stats"],
-                        ndims(merged_store["$group_path/optimizer_stats"]),
-                    )
-                end
-                for output_type in string.(PSI.STORE_CONTAINERS)
-                    compare_store_group(
-                        index,
-                        partition_store,
-                        merged_store,
-                        "simulation/emulation_model/$output_type",
-                        _ -> 1,
-                    )
-                end
+            r_sum = sum(sum, eachcol(rdf[!, 2:end]); init = 0.0)
+            p_sum = sum(sum, eachcol(pdf[!, 2:end]); init = 0.0)
+            if !isapprox(r_sum, p_sum; atol = atol)
+                @error "Mismatch" r_sum p_sum dataset
             end
+            @test isapprox(r_sum, p_sum; atol = atol)
         end
     end
-
-    # TODO: Can emulation model results be validated through the public results APIs?
-
-    # The checks below sabotage the partition outputs and so must be last.
-    joined_status_path = joinpath(base_dir, PSI.RESULTS_DIR)
-    partition_status_path(index) =
-        joinpath(PSI._partition_path(partition_results, index), PSI.RESULTS_DIR)
-    read_realized(results) = Dict(
-        name => read_realized_variables(
-            get_decision_problem_results(results, name);
-            table_format = TableFormat.WIDE,
-        ) for name in ("UC", "ED")
-    )
-
-    pre_join_variables = read_realized(partitioned_results)
-    failed_index = 2
-
-    # Joining a simulation with a failed partition must fail and record the failure.
-    PSI.serialize_status(PSI.RunStatus.FAILED, partition_status_path(failed_index))
-    @test_throws ErrorException PSI.join_simulation(base_dir)
-    @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-
-    # Fill the merged store with a sentinel value in order to detect the steps that the
-    # next join writes. A skipped partition must not shift the data of the partitions
-    # that follow it.
-    sentinel = -9999.0
-    PSI.HDF5.h5open(joinpath(base_dir, "data_store", "simulation_store.h5"), "r+") do store
-        for group in store["simulation/decision_models"]
-            for output_type in string.(PSI.STORE_CONTAINERS)
-                for dataset in group[output_type]
-                    endswith(PSI.HDF5.name(dataset), "__columns") && continue
-                    if ndims(dataset) == 2
-                        dataset[:, :] = fill(sentinel, size(dataset))
-                    elseif ndims(dataset) == 3
-                        dataset[:, :, :] = fill(sentinel, size(dataset))
-                    else
-                        error("Unsupported dataset ndims: $(ndims(dataset))")
-                    end
-                end
-            end
-        end
-    end
-    # The results are read through the same conversions as any other results, so record
-    # what the sentinel looks like after them instead of assuming that it is unchanged.
-    store_dir = joinpath(base_dir, "data_store")
-    PSI.IS.compute_file_hash(store_dir, "simulation_store.h5")
-    sentinel_variables =
-        read_realized(SimulationResults(sim_dir, partition_name; ignore_status = true))
-
-    @test PSI.join_simulation(base_dir; skip_failures = true) == PSI.RunStatus.FAILED
-    @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-    # The results of the successful partitions must still be readable.
-    post_join_results = SimulationResults(sim_dir, partition_name; ignore_status = true)
-    post_join_variables = read_realized(post_join_results)
-    for (model_name, pre_variables) in pre_join_variables
-        post_variables = post_join_variables[model_name]
-        @test sort(collect(keys(pre_variables))) == sort(collect(keys(post_variables)))
-        for (key, pre_df) in pre_variables
-            post_df = post_variables[key]
-            @test nrow(post_df) == nrow(pre_df)
-            num_steps = partition_results.partitions.num_steps
-            @test nrow(pre_df) % num_steps == 0
-            rows_per_step = nrow(pre_df) ÷ num_steps
-            skipped_steps = PSI._valid_step_range(partition_results, failed_index)
-            skipped_rows =
-                (rows_per_step * (first(skipped_steps) - 1) + 1):(rows_per_step * last(
-                    skipped_steps,
-                ))
-            merged_rows = setdiff(1:nrow(pre_df), skipped_rows)
-            # The successful partitions must be merged at their original steps.
-            @test post_df[merged_rows, :] == pre_df[merged_rows, :]
-            # The steps of the skipped partition must not be written. A join that writes
-            # nothing at all cannot pass this because the merged rows would hold the
-            # sentinel too.
-            @test post_df[skipped_rows, :] ==
-                  sentinel_variables[model_name][key][skipped_rows, :]
-        end
-    end
-
-    # The join command must behave the same way, with --skip-failures passed as a flag.
-    cli_args = ("join", "--simulation-name=$partition_name", "--output-dir=$sim_dir")
-    @test_throws ErrorException PSI.process_simulation_partition_cli_args(
-        build_simulation,
-        execute_simulation,
-        cli_args...,
-    )
-    @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-    # The command must fail even with --skip-failures so that scripts detect the failure,
-    # but only after merging the results of the successful jobs.
-    @test_throws ErrorException PSI.process_simulation_partition_cli_args(
-        build_simulation,
-        execute_simulation,
-        cli_args...,
-        "--skip-failures",
-    )
-    @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-
-    # Options must be rejected if they have an invalid value or are missing a required
-    # value.
-    for invalid_option in ("--skip-failures=maybe", "--simulation-name")
-        @test_throws ErrorException PSI.process_simulation_partition_cli_args(
-            build_simulation,
-            execute_simulation,
-            cli_args...,
-            invalid_option,
-        )
-    end
-
-    # Option values may contain '=': only the first '=' separates the name from the
-    # value. The parse succeeds and the failure comes from the nonexistent simulation
-    # named "a=b", not from option parsing.
-    parse_err = try
-        PSI.process_simulation_partition_cli_args(
-            build_simulation,
-            execute_simulation,
-            "join",
-            "--simulation-name=a=b",
-            "--output-dir=$sim_dir",
-        )
-        nothing
-    catch e
-        e
-    end
-    @test parse_err !== nothing
-    @test !occursin("Invalid option", sprint(showerror, parse_err))
-
-    PSI.serialize_status(
-        PSI.RunStatus.SUCCESSFULLY_FINALIZED,
-        partition_status_path(failed_index),
-    )
-
-    # A store file that cannot be read must be handled like a failed job, even if the job
-    # reported success.
-    corrupted_index = num_partitions
-    store_file = joinpath(
-        PSI._partition_path(partition_results, corrupted_index),
-        "data_store",
-        "simulation_store.h5",
-    )
-    store_backup = store_file * ".backup"
-    cp(store_file, store_backup)
-    try
-        write(store_file, "not an HDF5 file")
-        @test_throws Exception PSI.join_simulation(base_dir)
-        @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-        @test PSI.join_simulation(base_dir; skip_failures = true) == PSI.RunStatus.FAILED
-        @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-    finally
-        mv(store_backup, store_file; force = true)
-    end
-
-    # A job whose status file is missing must be treated as a failure.
-    status_file = joinpath(partition_status_path(corrupted_index), "status.json")
-    status_backup = status_file * ".backup"
-    mv(status_file, status_backup)
-    try
-        @test_throws ErrorException PSI.join_simulation(base_dir)
-        @test PSI.deserialize_status(joined_status_path) == PSI.RunStatus.FAILED
-        @test PSI.join_simulation(base_dir; skip_failures = true) == PSI.RunStatus.FAILED
-        # A status file that exists but cannot be read indicates a problem with the
-        # environment rather than a failed partition job, and must propagate even with
-        # skip_failures = true.
-        write(status_file, "not JSON")
-        @test_throws Exception PSI.join_simulation(base_dir)
-        @test_throws Exception PSI.join_simulation(base_dir; skip_failures = true)
-    finally
-        rm(status_file; force = true)
-        mv(status_backup, status_file; force = true)
-    end
-
-    # With every job successful again, the join must succeed.
-    @test PSI.join_simulation(base_dir) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    @test PSI.deserialize_status(joined_status_path) ==
-          PSI.RunStatus.SUCCESSFULLY_FINALIZED
 end

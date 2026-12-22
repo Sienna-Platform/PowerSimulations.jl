@@ -721,6 +721,8 @@ function _build!(
     if setup_simulation_partitions
         TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Setup Simulation Partition" begin
             _setup_simulation_partitions(sim)
+            # The join reopens this file and copies the partitions' outputs into it.
+            close(_open_simulation_outputs(sim))
         end
     end
 
@@ -1475,25 +1477,6 @@ function serialize_status(status::RunStatus.Value, results_dir::AbstractString)
         JSON.json(io, data)
     end
 
-    return
-end
-
-"""
-Record RunStatus.FAILED in `results_dir` without throwing. Failure paths call this from
-catch blocks so that an IO error while recording the status cannot mask the exception
-that caused the failure.
-"""
-function _try_serialize_failed_status(results_dir::AbstractString)
-    try
-        # The directory may not exist if the failure occurred before the simulation
-        # created its output directories.
-        mkpath(results_dir)
-        serialize_status(RunStatus.FAILED, results_dir)
-    catch e
-        e isa InterruptException && rethrow()
-        @error "Failed to record RunStatus.FAILED" results_dir exception =
-            (e, catch_backtrace())
-    end
     return
 end
 
