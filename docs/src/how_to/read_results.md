@@ -19,7 +19,7 @@ The output will showcase the available expressions, parameters and variables to 
 ```raw
 Start: 2020-01-01T00:00:00
 End: 2020-01-03T23:00:00
-Resolution: 60 minutes
+Resolution: 1 hour
 
 PowerSimulations Problem Auxiliary variables Results
 ┌────────────────────────────────┐
