@@ -165,6 +165,37 @@ function _union_state_columns(
     return (vcat(current[1], added), current[2:end]...)
 end
 
+# The array whose labels the outputs of `key` have. A parameter's outputs can have other
+# labels than its container.
+_output_source(
+    model::IOM.AbstractOptimizationModel,
+    key::ParameterKey,
+    ::ParameterContainer,
+) = IOM.output_parameter_values(model, key)
+_output_source(::IOM.AbstractOptimizationModel, ::OptimizationContainerKey, value) = value
+
+# The labels of every dimension of `value` except time, in order.
+function _time_last_columns(index::IOM.OutputIndex, value::DenseAxisArray)
+    return Tuple(string.(axes(value, d)) for d in 1:ndims(value) if d != index.time)
+end
+
+# The state columns of `key`, in the order of the arrays a solve returns, which have time
+# last whatever its position in `source`.
+function _state_columns(
+    model::IOM.AbstractOptimizationModel,
+    key::OptimizationContainerKey,
+    source::DenseAxisArray,
+)
+    index = IOM.output_index(model, key)
+    if IOM.index_fits(index, ndims(source)) && index.time != ndims(source)
+        return _time_last_columns(index, source)
+    end
+    return get_column_names_from_axis_array(key, source)
+end
+
+_state_columns(::IOM.AbstractOptimizationModel, key::OptimizationContainerKey, source) =
+    get_column_names_from_axis_array(key, source)
+
 function _get_state_columns(models::SimulationModels)
     columns = Dict{OptimizationContainerKey, Tuple}()
     owners = Dict{OptimizationContainerKey, Vector{Symbol}}()
@@ -174,7 +205,8 @@ function _get_state_columns(models::SimulationModels)
         for field in fieldnames(DatasetContainer)
             for (key, value) in getfield(container, field)
                 !should_write_resulting_value(key) && continue
-                model_columns = get_column_names(container, field, value, key)
+                model_columns =
+                    _state_columns(model, key, _output_source(model, key, value))
                 if haskey(columns, key)
                     columns[key] = _union_state_columns(
                         key,
@@ -375,6 +407,41 @@ function _shift_state_rows!(
     end
     fill!(view(data, (num_kept_values + 1):length(data)), fill_value)
     return
+end
+
+# A solve's array of `key` as the state takes it: string labels on the component axis, and
+# one row named by the key when the array has only a time axis.
+function _state_input(key::OptimizationContainerKey, values::DenseAxisArray{Float64, 1})
+    return DenseAxisArray(
+        permutedims(values.data),
+        only(IOM.get_column_names_from_key(key)),
+        axes(values, 1),
+    )
+end
+
+function _state_input(
+    ::OptimizationContainerKey,
+    values::DenseAxisArray{Float64, N},
+) where {N}
+    return DenseAxisArray(
+        values.data,
+        string.(axes(values, 1)),
+        Base.tail(axes(values))...,
+    )
+end
+
+# The availability parameter is derived from the countdown, so the countdown has to be
+# updated first wherever events are active.
+_state_update_rank(::ParameterKey{AvailableStatusChangeCountdownParameter}) = 1
+_state_update_rank(::ParameterKey) = 2
+_state_update_rank(::ConstraintKey) = 3
+_state_update_rank(::AuxVarKey) = 4
+_state_update_rank(::VariableKey) = 5
+_state_update_rank(::ExpressionKey) = 6
+
+function _ordered_state_keys(outputs::AbstractDict)
+    state_keys = collect(OptimizationContainerKey, keys(outputs))
+    return sort!(state_keys; by = k -> (_state_update_rank(k), encode_key_as_string(k)))
 end
 
 function update_decision_state!(
@@ -925,18 +992,14 @@ end
 function update_system_state!(
     state::DatasetContainer{InMemoryDataset},
     key::OptimizationContainerKey,
-    store::SimulationStore,
+    values::DenseAxisArray{Float64},
     model_name::Symbol,
     simulation_time::Dates.DateTime,
 )
-    em_data = get_em_data(store)
-    ix = get_last_recorded_row(em_data, key)
-    res = read_result(DenseAxisArray, store, model_name, key, ix)
-    row_values = _last_recorded_state_value(store, res, ix)
-    _check_state_input(row_values, key, model_name, false)
+    _check_state_input(values, key, model_name, false)
     dataset = get_dataset(state, key)
     set_update_timestamp!(dataset, simulation_time)
-    _set_state_row!(dataset, row_values, 1)
+    _set_state_row!(dataset, values, 1)
     set_last_recorded_row!(dataset, 1)
     return
 end
@@ -1002,7 +1065,7 @@ end
 function update_system_state!(
     ::DatasetContainer{InMemoryDataset},
     ::ParameterKey{T, U},
-    ::SimulationStore,
+    ::DenseAxisArray{Float64},
     ::Symbol,
     ::Dates.DateTime,
 ) where {T <: EventParameter, U <: PSY.Component}

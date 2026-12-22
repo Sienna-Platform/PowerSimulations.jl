@@ -42,17 +42,17 @@ _result_source(container::OptimizationContainer, ::Val{:expressions}) =
 
 # After a MILP's dual computation JuMP holds no primal values; `lookup_value` reads the
 # solve's values from the primal cache then, and from the solver otherwise.
-_result_values(container, key, x, ::Val) = IOM.lookup_value(container, key)
-_result_values(container, key, x, ::Val{:duals}) = jump_value.(x)
+_result_values(model, key, x, ::Val) =
+    IOM.lookup_value(get_optimization_container(model), key)
+_result_values(model, key, x, ::Val{:duals}) = jump_value.(x)
 # `lookup_value` returns the container's own aux array, which the next solve mutates in place;
 # the in-memory store keeps the reference.
-function _result_values(container, key, x, ::Val{:aux_variables})
-    values = IOM.lookup_value(container, key)
+function _result_values(model, key, x, ::Val{:aux_variables})
+    values = IOM.lookup_value(get_optimization_container(model), key)
     return DenseAxisArray(copy(values.data), values.axes...)
 end
-# A parameter's reported value applies the component status where the parameter declares it.
-_result_values(container, key, x, ::Val{:parameters}) =
-    calculate_parameter_values(container, key)
+_result_values(model, key, x, ::Val{:parameters}) =
+    IOM.output_parameter_values(model, key)
 
 _should_export_field(exports, ts, model_name, key, ::Val{:duals}) =
     should_export_dual(exports, ts, model_name, key)
@@ -85,7 +85,7 @@ function _write_model_field_results!(
         !should_write_resulting_value(key) && continue
         # Dense, one row per time step, as IOM's own result writer stores it.
         data =
-            IOM._to_dense_output(_result_values(container, key, value, field), time_steps)
+            IOM._to_dense_output(_result_values(model, key, value, field), time_steps)
         write_result!(store, model_name, key, index, update_timestamp, data)
 
         if !isnothing(export_params) &&

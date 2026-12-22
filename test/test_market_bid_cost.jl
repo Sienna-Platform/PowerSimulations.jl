@@ -947,6 +947,7 @@ end
             if key in (
                 "IncrementalPiecewiseLinearBreakpointParameter__ThermalStandard",
                 "IncrementalPiecewiseLinearSlopeParameter__ThermalStandard",
+                "StartupCostParameter__ThermalStandard",
             )
                 @test names(df) == ["DateTime", "name", "name2", "value"]
             else

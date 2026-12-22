@@ -402,3 +402,74 @@ end
     msg = sprint(showerror, err)
     @test occursin(IOM.encode_key_as_string(SEGMENTED_KEY), msg) && occursin("Bus3", msg)
 end
+
+@testset "State input takes string labels and a column for a time-only array" begin
+    key = PSI.ExpressionKey(ActivePowerBalance, PSY.System)
+    one_d = PSI._state_input(key, DenseAxisArray([1.0, 2.0], 1:2))
+    @test axes(one_d, 1) == [IOM.encode_key_as_string(key)]
+    @test one_d.data == [1.0 2.0]
+    by_number = PSI._state_input(key, DenseAxisArray([1.0 2.0; 3.0 4.0], [101, 102], 1:2))
+    @test axes(by_number, 1) == ["101", "102"]
+    @test by_number.data == [1.0 2.0; 3.0 4.0]
+end
+
+@testset "State columns of a key with time in the middle follow time-last order" begin
+    step = IOM.LabelPosition("step")
+    middle = DenseAxisArray(zeros(2, 3, 2), ["a", "b"], 1:3, [1, 2])
+    @test PSI._time_last_columns(
+        IOM.OutputIndex((EnergyReservoirStorage, step), 2),
+        middle,
+    ) ==
+          (["a", "b"], ["1", "2"])
+    last = DenseAxisArray(zeros(2, 2, 3), ["a", "b"], [1, 2], 1:3)
+    @test PSI._time_last_columns(
+        IOM.OutputIndex((EnergyReservoirStorage, step), 3),
+        last,
+    ) ==
+          (["a", "b"], ["1", "2"])
+end
+
+@testset "State updates run countdown, parameters, duals, aux variables, variables, expressions" begin
+    countdown =
+        PSI.ParameterKey(POM.AvailableStatusChangeCountdownParameter, ThermalStandard)
+    available = PSI.ParameterKey(POM.AvailableStatusParameter, ThermalStandard)
+    dual = PSI.ConstraintKey(CopperPlateBalanceConstraint, PSY.System)
+    aux = PSI.AuxVarKey(TimeDurationOn, ThermalStandard)
+    variable = PSI.VariableKey(ActivePowerVariable, ThermalStandard)
+    expression = PSI.ExpressionKey(ProductionCostExpression, ThermalStandard)
+    outputs = Dict{PSI.OptimizationContainerKey, DenseAxisArray}(
+        k => DenseAxisArray([0.0], 1:1) for
+        k in (expression, variable, aux, dual, available, countdown)
+    )
+    @test PSI._ordered_state_keys(outputs) ==
+          [countdown, available, dual, aux, variable, expression]
+end
+
+@testset "Start-up cost state holds one value per stage" begin
+    sys = load_sys_incr()
+    add_startup_shutdown_ts_a!(sys, true)
+    models = SimulationModels(; decision_models = [build_generic_mbc_model(sys)])
+    sequence = SimulationSequence(;
+        models = models,
+        ini_cond_chronology = InterProblemChronology(),
+    )
+    sim = Simulation(;
+        name = "start_up_state",
+        steps = 1,
+        models = models,
+        sequence = sequence,
+        initial_time = TIME1,
+        simulation_folder = mktempdir(),
+    )
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    key = PSI.ParameterKey(IOM.StartupCostParameter, ThermalStandard)
+    state = PSI.get_simulation_state(sim)
+    @test axes(PSI.get_decision_state_data(state, key).values)[1] == ["Test Unit1"]
+    @test axes(PSI.get_decision_state_data(state, key).values)[2] == ["hot", "warm", "cold"]
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    values = PSI.get_decision_state_data(state, key).values
+    # The series `add_startup_shutdown_ts_a!` adds: (1.0, 1.5, 2.0) plus 0.05 per step in
+    # the first window, with multiplier 1.0.
+    @test [values["Test Unit1", stage, t] for t in 1:3, stage in ("hot", "warm", "cold")] ≈
+          [(1.0, 1.5, 2.0)[s] + 0.05 * (t - 1) for t in 1:3, s in 1:3]
+end

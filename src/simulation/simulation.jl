@@ -460,8 +460,7 @@ end
 
 _keep_in_cache(::Union{ConstraintKey, VariableKey, AuxVarKey}) = true
 _keep_in_cache(::Union{ParameterKey, ExpressionKey}) = false
-_requirement_array(x) = x
-_requirement_array(x::ParameterContainer) = get_multiplier_array(x)
+_requirement_array(model, key, value) = _output_source(model, key, value)
 
 function _get_model_store_requirements!(
     rules::CacheFlushRules,
@@ -481,8 +480,12 @@ function _get_model_store_requirements!(
     )
         for (key, value) in getter(container)
             !should_write_resulting_value(key) && continue
-            getfield(reqs, field)[key] =
-                _calc_dimensions(_requirement_array(value), key, num_rows, horizon_count)
+            getfield(reqs, field)[key] = _calc_dimensions(
+                _requirement_array(model, key, value),
+                key,
+                num_rows,
+                horizon_count,
+            )
             add_rule!(rules, model_name, key, _keep_in_cache(key))
         end
     end
@@ -492,8 +495,8 @@ end
 # The columns `model` writes for `key`; the component axis comes first.
 function _model_columns(model::IOM.AbstractOptimizationModel, key::OptimizationContainerKey)
     container = get_optimization_container(model)
-    field = get_store_container_type(key)
-    return get_column_names(container, field, getfield(container, field)[key], key)
+    value = getfield(container, get_store_container_type(key))[key]
+    return get_column_names_from_axis_array(key, _output_source(model, key, value))
 end
 
 _writes_key(::Nothing, ::OptimizationContainerKey) = false
@@ -883,90 +886,70 @@ function _update_system_state!(sim::Simulation, model_name::Symbol)
     return
 end
 
-function _update_system_state!(sim::Simulation, model::DecisionModel)
+function _update_system_state!(sim::Simulation, model::DecisionModel, ::AbstractDict)
     _update_system_state!(sim, get_name(model))
     return
 end
 
-function _update_system_state!(sim::Simulation, model::EmulationModel)
-    sim_state = get_simulation_state(sim)
+function _update_system_state!(
+    sim::Simulation,
+    model::EmulationModel,
+    outputs::AbstractDict,
+)
     simulation_time = get_current_time(sim)
-    system_state = get_system_states(sim_state)
-    store = get_simulation_store(sim)
-    em_model_name = get_name(model)
-    for key in get_container_keys(get_optimization_container(model))
-        !should_write_resulting_value(key) && continue
-        update_system_state!(system_state, key, store, em_model_name, simulation_time)
+    system_state = get_system_states(get_simulation_state(sim))
+    model_name = get_name(model)
+    for key in _ordered_state_keys(outputs)
+        values = _state_input(key, outputs[key])
+        update_system_state!(system_state, key, values, model_name, simulation_time)
     end
-    IS.@record :execution StateUpdateEvent(simulation_time, em_model_name, "SystemState")
+    IS.@record :execution StateUpdateEvent(simulation_time, model_name, "SystemState")
     return
 end
 
-function _update_simulation_state!(sim::Simulation, model::EmulationModel)
+function _update_simulation_state!(
+    sim::Simulation,
+    model::EmulationModel,
+    outputs::AbstractDict,
+)
     # Order of these operations matters. Do not reverse.
-    # This will update the state with the results of the store first and then fill
-    # the remaning values with the decision state.
+    # This will update the state with the emulator's own outputs first and then fill
+    # the remaining values with the decision state.
     _record_solved_model!(get_simulation_state(sim), get_name(model))
-    _update_system_state!(sim, model)
+    _update_system_state!(sim, model, outputs)
     _update_system_state!(sim, get_name(model))
     return
 end
 
-function _update_simulation_state!(sim::Simulation, model::DecisionModel)
-    #Order matters; update parameters first to ensure event parameters are updated first
-    _update_simulation_state_parameters!(sim, model)
-    _update_simulation_state_others!(sim, model)
-    model_name = get_name(model)
-    _record_solved_model!(get_simulation_state(sim), model_name)
-    simulation_time = get_current_time(sim)
-    IS.@record :execution StateUpdateEvent(simulation_time, model_name, "DecisionState")
-    return
-end
-
-function _update_decision_state_from_store!(sim::Simulation, model_name::Symbol, keys)
-    store = get_simulation_store(sim)
-    simulation_time = get_current_time(sim)
+function _update_simulation_state!(
+    sim::Simulation,
+    model::DecisionModel,
+    outputs::AbstractDict,
+)
     state = get_simulation_state(sim)
-    model_params = get_decision_model_params(store, model_name)
-    for key in keys
-        !has_dataset(get_decision_states(state), key) && continue
-        res = read_result(DenseAxisArray, store, model_name, key, simulation_time)
-        update_decision_state!(state, key, res, simulation_time, model_params, model_name)
-    end
-    return
-end
-
-function _update_simulation_state_parameters!(sim::Simulation, model::DecisionModel)
+    decision_states = get_decision_states(state)
+    simulation_time = get_current_time(sim)
+    model_params = get_store_params(model)
     model_name = get_name(model)
-    all_parameter_keys =
-        list_decision_model_keys(get_simulation_store(sim), model_name, :parameters)
-    # Order matters: the availability parameter is derived from the countdown, so the
-    # countdown has to be updated first wherever events are active.
-    countdown_keys = filter(_is_event_countdown_parameter_key, all_parameter_keys)
-    other_keys = filter(!_is_event_countdown_parameter_key, all_parameter_keys)
-    _update_decision_state_from_store!(sim, model_name, vcat(countdown_keys, other_keys))
-    return
-end
-
-function _is_event_countdown_parameter_key(
-    ::ParameterKey{T, U},
-) where {T <: ParameterType, U <: PSY.Component}
-    return false
-end
-
-function _is_event_countdown_parameter_key(
-    ::ParameterKey{AvailableStatusChangeCountdownParameter, U},
-) where {U <: PSY.Component}
-    return true
-end
-
-function _update_simulation_state_others!(sim::Simulation, model::DecisionModel)
-    model_name = get_name(model)
-    store = get_simulation_store(sim)
-    for field in (:duals, :aux_variables, :variables, :expressions)
-        keys = list_decision_model_keys(store, model_name, field)
-        _update_decision_state_from_store!(sim, model_name, keys)
+    for key in _ordered_state_keys(outputs)
+        if !has_dataset(decision_states, key)
+            error(
+                "Decision model $model_name returned $(encode_key_as_string(key)), which \
+                has no decision state dataset.",
+            )
+        end
+        values = _state_input(key, outputs[key])
+        update_decision_state!(
+            state,
+            key,
+            values,
+            simulation_time,
+            model_params,
+            model_name,
+        )
     end
+    _record_solved_model!(state, model_name)
+    IS.@record :execution StateUpdateEvent(simulation_time, model_name, "DecisionState")
     return
 end
 
@@ -1269,7 +1252,7 @@ function _execute!(
                         desc = descriptions[model_name]
                         index = _execution_index(sim, model_number, step)
                         if status == RunStatus.SUCCESSFULLY_FINALIZED
-                            IOM.write_solve_outputs!(w, desc, model, index)
+                            outputs = IOM.write_solve_outputs!(w, desc, model, index)
                         else
                             IOM.write_failed_solve_outputs!(w, desc, model, index)
                         end
@@ -1278,9 +1261,9 @@ function _execute!(
                     TimerOutputs.@timeit RUN_SIMULATION_TIMER "Update State" begin
                         if status == RunStatus.SUCCESSFULLY_FINALIZED
                             # TODO: _update_simulation_state! can use performance improvements
-                            _update_simulation_state!(sim, model)
+                            _update_simulation_state!(sim, model, outputs)
                             if model_number == execution_order[end]
-                                _update_system_state!(sim, model)
+                                _update_system_state!(sim, model, outputs)
                                 _write_state_to_store!(store, sim)
                                 # Called last so the state update is written AFTER the
                                 # models run.
