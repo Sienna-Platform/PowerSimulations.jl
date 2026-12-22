@@ -179,3 +179,163 @@ end
     )
     @test_throws r"no_axes" PSI._run_axis_length(model)
 end
+
+_written(n) = fill(IS.PartStatus.WRITTEN, n)
+
+@testset "A run writes its outputs file with bundles and the emulator's own keys" begin
+    dir = mktempdir()
+    sim = _uc_ed_em_simulation(dir)
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    out = get_outputs_folder(sim)
+    @test out == joinpath(dir, "uc_ed_em", "outputs")
+    doc = IS.read_outputs_document(joinpath(out, "outputs.json"))
+    @test IS.get_status(doc) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    systems = [IOM.get_system(PSI.get_simulation_model(sim, n)) for n in (:UC, :ED, :EM)]
+    uuids = unique(string.(PSY.get_system_uuid.(systems)))
+    @test sort(collect(keys(IS.get_systems(doc)))) == sort(uuids)
+    for uuid in uuids
+        bundle = joinpath(out, IS.system_bundle_dirname(uuid))
+        @test isfile(joinpath(bundle, "system.json"))
+        @test !isfile(joinpath(bundle, "time_series.h5"))
+    end
+    s = PA.load_simulation_outputs(out)
+    @test PA.list_model_names(s) == ["UC", "ED", "EM"]
+    uc = PA.get_model_outputs(s, "UC")
+    em = PA.get_model_outputs(s, "EM")
+    @test PSY.get_system_uuid(IS.get_source_data(uc)) == PSY.get_system_uuid(systems[1])
+    @test "OnVariable__ThermalStandard" in PA.list_dataset_names(uc, PA.VariableName)
+    @test !("OnVariable__ThermalStandard" in PA.list_dataset_names(em, PA.VariableName))
+    @test "ActivePowerVariable__ThermalStandard" in
+          PA.list_dataset_names(em, PA.VariableName)
+    @test nrow(PA.read_output_table(uc, "optimizer_stats")) == 2
+    @test nrow(PA.read_output_table(PA.get_model_outputs(s, "ED"), "optimizer_stats")) == 24
+    @test PA.read_output_table(em, "optimizer_stats").execution == collect(1:24)
+end
+
+function _test_same_frame(new_df, old_df)
+    columns = setdiff(names(new_df), ["DateTime"])
+    @test issubset(columns, names(old_df))
+    @test new_df.DateTime == old_df.DateTime
+    @test isapprox(
+        Matrix{Float64}(new_df[!, columns]),
+        Matrix{Float64}(old_df[!, columns]);
+        atol = 1e-9,
+    )
+end
+
+@testset "The outputs file matches the store" begin
+    sim = _uc_ed_em_simulation(mktempdir())
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    s = PA.load_simulation_outputs(get_outputs_folder(sim))
+    store = SimulationResults(sim)
+    readers = (
+        (PA.VariableName, read_variable), (PA.AuxVariableName, read_aux_variable),
+        (PA.ParameterName, read_parameter), (PA.ExpressionName, read_expression),
+        (PA.DualName, read_dual),
+    )
+    for name in ("UC", "ED"), (T, read_store) in readers
+        o = PA.get_model_outputs(s, name)
+        old = get_decision_problem_results(store, name)
+        for dataset in PA.list_dataset_names(o, T)
+            new_frames = PA.read_executions(o, T(dataset); table_format = TableFormat.WIDE)
+            old_frames = read_store(old, dataset; table_format = TableFormat.WIDE)
+            @test collect(keys(new_frames)) == collect(keys(old_frames))
+            for (t, new_df) in new_frames
+                _test_same_frame(new_df, old_frames[t])
+            end
+        end
+        @test isapprox(
+            PA.read_output_table(o, "optimizer_stats").objective_value,
+            read_optimizer_stats(old).objective_value,
+        )
+    end
+    em_new = PA.get_model_outputs(s, "EM")
+    em_old = get_emulation_problem_results(store)
+    for (T, read_store) in (
+        (PA.VariableName, read_realized_variable),
+        (PA.ParameterName, read_realized_parameter),
+    )
+        for dataset in PA.list_dataset_names(em_new, T)
+            _test_same_frame(
+                PA.read_realized(em_new, T(dataset); table_format = TableFormat.WIDE),
+                read_store(em_old, dataset; table_format = TableFormat.WIDE),
+            )
+        end
+    end
+end
+
+# Window 1 of every load forecast is multiplied by `factor`; window 2 keeps its values.
+function _scale_first_load_window!(sys, factor)
+    name = "max_active_power"
+    for load in get_components(PowerLoad, sys)
+        ts = get_time_series(Deterministic, load, name)
+        data = DataStructures.SortedDict(get_data(ts))
+        first_window = first(keys(data))
+        data[first_window] = factor .* data[first_window]
+        remove_time_series!(sys, Deterministic, load, name)
+        add_time_series!(
+            sys,
+            load,
+            Deterministic(;
+                name = name,
+                data = data,
+                resolution = PSY.get_resolution(ts),
+                units = IS.get_units(ts),
+                quantity_kind = IS.get_quantity_kind(ts),
+                per_unit_of = IS.get_per_unit_of(ts),
+            ),
+        )
+    end
+    return
+end
+
+@testset "A solve that fails under allow_fails is skipped and the run finishes" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5"))
+    _scale_first_load_window!(sys, 100.0)
+    sim = _ed_simulation(mktempdir(); sys = sys, allow_fails = true)
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    out = get_outputs_folder(sim)
+    reader = IS.open_outputs_reader(out)
+    entry = only(IS.get_models(IS.get_document(reader)))
+    for d in IS.get_datasets(entry)
+        @test IS.read_part_status(reader, "ED", IS.get_name(d)) ==
+              [IS.PartStatus.SKIPPED, IS.PartStatus.WRITTEN]
+    end
+    @test IS.read_table_status(reader, "ED", "optimizer_stats") == _written(2)
+    o = PA.get_model_outputs(PA.load_simulation_outputs(out), "ED")
+    stats = PA.read_output_table(o, "optimizer_stats")
+    @test stats.execution == [1, 2]
+    @test stats.termination_status[1] in (2, 6)
+    @test stats.termination_status[2] == 1
+    power = PA.read_executions(
+        o,
+        PA.VariableName(ActivePowerVariable, ThermalStandard);
+        table_format = TableFormat.WIDE,
+    )
+    @test all(ismissing, Matrix(power[DateTime("2024-01-01T00:00:00")][!, Not(:DateTime)]))
+    @test !any(ismissing, Matrix(power[DateTime("2024-01-02T00:00:00")][!, Not(:DateTime)]))
+    log = read(joinpath(PSI.get_simulation_dir(sim), "logs", "simulation.log"), String)
+    @test occursin("Failure Allowed", log)
+end
+
+@testset "A failed write aborts the run and keeps what was flushed" begin
+    sim = _ed_simulation(mktempdir())
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    ed = PSI.get_simulation_model(sim, :ED)
+    PSI._outputs_descriptions(sim)[:ED] = IOM.describe_model_outputs(ed, 1)
+    @test execute!(sim) == PSI.RunStatus.FAILED
+    out = get_outputs_folder(sim)
+    doc = IS.read_outputs_document(joinpath(out, "outputs.json"))
+    @test IS.get_status(doc) == PSI.RunStatus.FAILED
+    reader = IS.open_outputs_reader(out)
+    for d in IS.get_datasets(only(IS.get_models(IS.get_document(reader))))
+        @test IS.read_part_status(reader, "ED", IS.get_name(d)) == _written(1)
+    end
+    uuid = string(PSY.get_system_uuid(IOM.get_system(ed)))
+    @test isfile(joinpath(out, IS.system_bundle_dirname(uuid), "system.json"))
+    o = PA.get_model_outputs(PA.load_simulation_outputs(out; ignore_status = true), "ED")
+    @test PA.execution_timestamps(o) == [DateTime("2024-01-01T00:00:00")]
+end

@@ -1051,13 +1051,17 @@ function _write_state_rows!(
             sim_ini_time +
             ((_update_timestamp - sim_ini_time) ÷ decision_resolution) *
             decision_resolution
-        if aligned_timestamp < window_start
+        last_row = get_last_recorded_row(em_store, key)
+        if aligned_timestamp < window_start && iszero(last_row)
+            # Every solve so far failed under `allow_fails`, so no value exists to hold.
+            state_values =
+                DenseAxisArray(fill(NaN, length.(store_columns)), store_columns...)
+        elseif aligned_timestamp < window_start
             # The owning model has already rebuilt for its next window (single-shot
             # models with no rolling overlap between executions) before this
             # straggling sub-tick could be flushed. The held value hasn't changed
             # since the last row actually written to the store, so reuse it instead
             # of `decision_states`, whose window no longer covers `aligned_timestamp`.
-            last_row = get_last_recorded_row(em_store, key)
             raw_state_values = read_result(DenseAxisArray, store, model_name, key, last_row)
             state_values = _last_recorded_state_value(store, raw_state_values, last_row)
         else
@@ -1066,8 +1070,7 @@ function _write_state_rows!(
                 store_columns,
             )
         end
-        ix = get_last_recorded_row(em_store, key) + 1
-        write_result!(store, model_name, key, ix, _update_timestamp, state_values)
+        write_result!(store, model_name, key, last_row + 1, _update_timestamp, state_values)
         _update_timestamp += state_resolution
     end
     return
@@ -1163,7 +1166,8 @@ function _prepare_execution_store!(
 end
 
 function _execute!(
-    sim::Simulation;
+    sim::Simulation,
+    w::IS.OutputsWriter;
     cache_size_mib::Union{Nothing, Int} = nothing,
     min_cache_flush_size_mib::Union{Nothing, Int} = nothing,
     exports = nothing,
@@ -1189,6 +1193,7 @@ function _execute!(
     end
     sequence = get_sequence(sim)
     models = get_models(sim)
+    descriptions = _outputs_descriptions(sim)
 
     prog_bar = ProgressMeter.Progress(num_executions; enabled = enable_progress_bar)
     disable_timer_outputs && TimerOutputs.disable_timer!(RUN_SIMULATION_TIMER)
@@ -1257,6 +1262,16 @@ function _execute!(
                         status = solve!(step, model, current_time, store; exports = exports)
                     end # Run problem Timer
 
+                    TimerOutputs.@timeit RUN_SIMULATION_TIMER "Write Outputs $(model_name)" begin
+                        desc = descriptions[model_name]
+                        index = _execution_index(sim, model_number, step)
+                        if status == RunStatus.SUCCESSFULLY_FINALIZED
+                            IOM.write_solve_outputs!(w, desc, model, index)
+                        else
+                            IOM.write_failed_solve_outputs!(w, desc, model, index)
+                        end
+                    end
+
                     TimerOutputs.@timeit RUN_SIMULATION_TIMER "Update State" begin
                         if status == RunStatus.SUCCESSFULLY_FINALIZED
                             # TODO: _update_simulation_state! can use performance improvements
@@ -1313,6 +1328,7 @@ function _execute!(
                 put!(results_channel, SimulationIntermediateResult(progress_event))
             end
         end # execution order for loop
+        flush(w)
 
         IS.@record :simulation_status SimulationStepEvent(
             IOM.get_current_time(sim),
@@ -1321,6 +1337,19 @@ function _execute!(
         )
     end # Steps for loop
     _write_trailing_state_to_store!(store, sim)
+    return
+end
+
+# Any error after the open leaves the outputs file closed and marked `FAILED`.
+function _execute_with_outputs!(sim::Simulation; kwargs...)
+    w = _open_simulation_outputs(sim)
+    try
+        _execute!(sim, w; kwargs...)
+        IS.finalize!(w; status = RunStatus.SUCCESSFULLY_FINALIZED)
+    catch
+        IS.abort!(w)
+        rethrow()
+    end
     return
 end
 
@@ -1381,7 +1410,7 @@ function execute!(sim::Simulation; kwargs...)
                 try
                     TimerOutputs.reset_timer!(RUN_SIMULATION_TIMER)
                     TimerOutputs.@timeit RUN_SIMULATION_TIMER "Execute Simulation" begin
-                        _execute!(
+                        _execute_with_outputs!(
                             sim;
                             [k => v for (k, v) in kwargs if k != :in_memory]...,
                         )

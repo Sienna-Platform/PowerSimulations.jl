@@ -92,3 +92,47 @@ function _run_axis_length(model::IS.OutputsModel)
         ),
     )
 end
+
+# Every distinct check of the run's models runs on the document's JSON form.
+function _outputs_document_check(sim::Simulation)
+    checks =
+        unique(Function[IOM.output_document_check(model) for model in _run_models(sim)])
+    return function (document)
+        for check in checks
+            check(document)
+        end
+        return
+    end
+end
+
+function _open_simulation_outputs(sim::Simulation)
+    outputs_dir = get_outputs_folder(sim)
+    w = IS.open_outputs_writer(
+        outputs_dir,
+        _outputs_document(sim);
+        axis_data = _outputs_axis_data(sim),
+        check = _outputs_document_check(sim),
+    )
+    try
+        for (uuid, system) in _distinct_systems(sim)
+            bundle = joinpath(outputs_dir, IS.system_bundle_dirname(uuid))
+            IS.write_system_bundle(system, bundle)
+        end
+        descriptions = _outputs_descriptions(sim)
+        for model in _run_models(sim)
+            IOM.write_output_attachments!(w, descriptions[get_name(model)], model)
+        end
+        flush(w)
+    catch
+        IS.abort!(w)
+        rethrow()
+    end
+    return w
+end
+
+# The position of the model's next solve among all its executions, from 1. `run_count`
+# advances after the solve, so call this before.
+function _execution_index(sim::Simulation, model_number::Int, step::Int)
+    executions_per_step = count(==(model_number), get_execution_order(sim))
+    return (step - 1) * executions_per_step + sim.internal.run_count[step][model_number] + 1
+end

@@ -26,8 +26,9 @@ function POM.solve!(
     if get_run_status(model) == RunStatus.SUCCESSFULLY_FINALIZED
         write_results!(store, model, start_time, start_time; exports = exports)
         write_optimizer_stats!(store, model, start_time)
-        advance_execution_count!(model)
     end
+    # A solve that fails under `allow_fails` uses up its execution too.
+    advance_execution_count!(model)
     wait_for_serialization!(model)
     return get_run_status(model)
 end

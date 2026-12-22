@@ -7,6 +7,7 @@ const KNOWN_SIMULATION_PATHS = [
     STORE_DIR,
     "logs",
     "models_json",
+    OUTPUTS_DIR,
     "problems",
     "recorder",
     "results",

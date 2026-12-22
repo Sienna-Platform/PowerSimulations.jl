@@ -31,6 +31,7 @@ import PowerOperationsModels as POM
 import InfrastructureOptimizationModels as IOM
 import PowerNetworkMatrices as PNM
 import InfrastructureSystems as IS
+import PowerAnalytics as PA
 
 const PFS = PowerFlows
 const PSB = PowerSystemCaseBuilder

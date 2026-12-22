@@ -20,8 +20,9 @@ function POM.solve!(
     # other logic used when solving the models separate from a simulation
     solve_model!(model)
     @assert get_current_time(model) == start_time
+    # A solve that fails under `allow_fails` uses up its execution too.
+    advance_execution_count!(model)
     if get_run_status(model) == RunStatus.SUCCESSFULLY_FINALIZED
-        advance_execution_count!(model)
         write_results!(
             store,
             model,
