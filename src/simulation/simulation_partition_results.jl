@@ -97,13 +97,8 @@ end
 
 function _partition_path(x::SimulationPartitionResults, i)
     partition_path = joinpath(x.path, "simulation_partitions", string(i))
-    execution_no = _get_most_recent_execution(partition_path, x.simulation_name)
-    if execution_no == 1
-        execution_path = joinpath(partition_path, x.simulation_name)
-    else
-        execution_path = joinpath(partition_path, "$(x.simulation_name)-$execution_no")
-    end
-    return execution_path
+    number = _latest_run_number(partition_path, x.simulation_name)
+    return _run_folder(partition_path, x.simulation_name, number)
 end
 
 _store_subpath() = joinpath(STORE_DIR, "simulation_store.h5")

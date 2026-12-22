@@ -76,13 +76,9 @@ function SimulationResults(
     ignore_status = false,
 )
     if isnothing(execution)
-        execution = _get_most_recent_execution(path, name)
+        execution = _latest_run_number(path, name)
     end
-    if execution == 1
-        execution_path = joinpath(path, name)
-    else
-        execution_path = joinpath(path, "$name-$execution")
-    end
+    execution_path = _run_folder(path, name, execution)
     if !isdir(execution_path)
         error("No valid simulation in $execution_path: execution = $execution")
     end

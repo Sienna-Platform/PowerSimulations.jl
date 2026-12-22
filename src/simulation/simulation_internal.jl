@@ -7,6 +7,7 @@ mutable struct SimulationInternal
     recorder_dir::String
     results_dir::String
     partitions_dir::String
+    outputs_dir::String
     run_count::OrderedDict{Int, OrderedDict{Int, Int}}
     date_ref::OrderedDict{Int, Dates.DateTime}
     status::RunStatus.Value
@@ -58,6 +59,7 @@ function SimulationInternal(
     recorder_dir = joinpath(simulation_dir, "recorder")
     results_dir = joinpath(simulation_dir, RESULTS_DIR)
     partitions_dir = joinpath(simulation_dir, "simulation_partitions")
+    outputs_dir = joinpath(simulation_dir, OUTPUTS_DIR)
 
     unique_recorders = Set(REQUIRED_RECORDERS)
     foreach(x -> push!(unique_recorders, x), recorders)
@@ -71,6 +73,7 @@ function SimulationInternal(
         recorder_dir,
         results_dir,
         partitions_dir,
+        outputs_dir,
         count_dict,
         OrderedDict{Int, Dates.DateTime}(),
         RunStatus.NOT_READY,
@@ -94,32 +97,45 @@ function make_dirs(internal::SimulationInternal)
     end
 end
 
-function _get_output_dir_name(path, sim_name)
-    index = _get_most_recent_execution(path, sim_name) + 1
-    return joinpath(path, "$sim_name-$index")
+function _get_output_dir_name(simulation_folder, name)
+    number = _latest_run_number(simulation_folder, name) + 1
+    return _run_folder(simulation_folder, name, number)
 end
 
-function _get_most_recent_execution(path, sim_name)
-    sim_dirs = readdir(path)
-    if isempty(sim_dirs)
-        fail = true
-    elseif length(sim_dirs) == 1
-        fail = sim_dirs[1] != sim_name
-    else
-        fail = false
-    end
-
-    fail && error("No simulation directories with name=$sim_name are in $path")
-    executions = [1]
-    for path_name in sim_dirs
-        regex = Regex("\\Q$sim_name\\E-(\\d+)\$")
-        m = match(regex, path_name)
-        if !isnothing(m)
-            push!(executions, parse(Int, m.captures[1]))
+# Run folders are `<name>` for the first run and `<name>-N` for later ones.
+function _latest_run_number(simulation_folder::AbstractString, name::AbstractString)
+    # Anchored so that a simulation whose name ends in `name` does not match.
+    pattern = Regex("^\\Q$name\\E-(\\d+)\$")
+    numbers = Int[]
+    for entry in readdir(simulation_folder)
+        if entry == name
+            push!(numbers, 1)
+        else
+            found = match(pattern, entry)
+            if !isnothing(found)
+                push!(numbers, parse(Int, found[1]))
+            end
         end
     end
+    if isempty(numbers)
+        throw(
+            ArgumentError(
+                "No run folder of simulation $name exists in $simulation_folder",
+            ),
+        )
+    end
+    return maximum(numbers)
+end
 
-    return maximum(executions)
+function _run_folder(
+    simulation_folder::AbstractString,
+    name::AbstractString,
+    number::Int,
+)
+    if number == 1
+        return joinpath(simulation_folder, name)
+    end
+    return joinpath(simulation_folder, "$name-$number")
 end
 
 function configure_logging(internal::SimulationInternal, file_mode)

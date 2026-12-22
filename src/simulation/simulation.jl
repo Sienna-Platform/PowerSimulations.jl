@@ -1,11 +1,12 @@
 """
-    Simulation(
+    Simulation(;
         sequence::SimulationSequence,
         name::String,
-        steps::Int
+        steps::Int,
         models::SimulationModels,
-        simulation_folder::String,
-        initial_time::Union{Nothing, Dates.DateTime}
+        simulation_folder::AbstractString,
+        initial_time = nothing,
+        compress_outputs::Bool = false,
     )
 
 Construct the `Simulation` structure to run the sequence of decision and emulation models specified.
@@ -19,6 +20,8 @@ Construct the `Simulation` structure to run the sequence of decision and emulati
   - `simulation_folder::String`: Folder on which results will be stored
   - `initial_time::Union{Nothing, Dates.DateTime} = nothing`: Initial time of which the
     simulation starts. If nothing it will default to the first timestamp of time series of the system.
+  - `compress_outputs::Bool = false`: `true` writes every dataset with the `shuffle` and
+    `deflate:3` filters
 
 # Example
 
@@ -65,6 +68,7 @@ mutable struct Simulation
     sequence::SimulationSequence
     simulation_folder::String
     name::String
+    compress_outputs::Bool
     internal::Union{Nothing, SimulationInternal}
 
     function Simulation(;
@@ -74,6 +78,7 @@ mutable struct Simulation
         models::SimulationModels,
         simulation_folder::AbstractString,
         initial_time = nothing,
+        compress_outputs::Bool = false,
     )
         for model in get_decision_models(models)
             if get_sequence_uuid(model) != sequence.uuid
@@ -96,7 +101,16 @@ mutable struct Simulation
                 )
             end
         end
-        new(steps, models, initial_time, sequence, simulation_folder, name, nothing)
+        new(
+            steps,
+            models,
+            initial_time,
+            sequence,
+            simulation_folder,
+            name,
+            compress_outputs,
+            nothing,
+        )
     end
 end
 
@@ -129,6 +143,38 @@ end
 get_ini_cond_chronology(sim::Simulation) = get_sequence(sim).ini_cond_chronology
 get_name(sim::Simulation) = sim.name
 get_simulation_folder(sim::Simulation) = sim.simulation_folder
+get_compress_outputs(sim::Simulation) = sim.compress_outputs
+
+"""
+    get_outputs_folder(sim::Simulation)
+
+Return the folder that holds the outputs of the built run of `sim`.
+Throws `ArgumentError` if `sim` has not been built.
+
+See also: [`get_outputs_folder(::AbstractString, ::AbstractString)`](@ref)
+"""
+function get_outputs_folder(sim::Simulation)
+    if isnothing(sim.internal) ||
+       get_simulation_build_status(sim) != SimulationBuildStatus.BUILT
+        throw(ArgumentError("Simulation $(get_name(sim)) has not been built"))
+    end
+    return sim.internal.outputs_dir
+end
+
+"""
+    get_outputs_folder(simulation_folder::AbstractString, name::AbstractString)
+
+Return the folder that holds the outputs of the latest run of the simulation `name` in
+`simulation_folder`.
+Throws `ArgumentError` if no run folder of `name` exists.
+
+See also: [`get_outputs_folder(::Simulation)`](@ref)
+"""
+function get_outputs_folder(simulation_folder::AbstractString, name::AbstractString)
+    number = _latest_run_number(simulation_folder, name)
+    return joinpath(_run_folder(simulation_folder, name, number), OUTPUTS_DIR)
+end
+
 get_execution_order(sim::Simulation) = get_sequence(sim).execution_order
 get_current_execution_index(sim::Simulation) = get_sequence(sim).current_execution_index
 get_recorder_folder(sim::Simulation) = sim.internal.recorder_dir

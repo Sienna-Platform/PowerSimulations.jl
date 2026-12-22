@@ -18,6 +18,7 @@ export execute!
 export solve!
 export run!
 export get_simulation_model
+export get_outputs_folder
 export run_parallel_simulation
 export process_simulation_partition_cli_args
 export join_simulation
