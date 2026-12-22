@@ -77,7 +77,7 @@ end
 function IOM._show_method(io::IO, sequence::SimulationSequence, backend::Symbol; kwargs...)
     println(io)
     table = [
-        "Simulation Step Interval" Dates.Hour(get_step_resolution(sequence))
+        "Simulation Step Interval" Dates.canonicalize(get_step_resolution(sequence))
         "Number of Problems" length(sequence.executions_by_model)
         "Allow Different Components" get_allow_different_components(sequence)
     ]
@@ -233,9 +233,10 @@ function IOM._show_method(io::IO, results::SimulationResults, backend::Symbol; k
     )
 
     println(io)
+    emulation_resolution = results.emulation_problem_results.resolution
     table = [
         "Name" results.emulation_problem_results.problem
-        "Resolution" Dates.Minute(results.emulation_problem_results.resolution)
+        "Resolution" Dates.canonicalize(emulation_resolution)
         "Number of steps" length(results.emulation_problem_results.timestamps)
     ]
     PrettyTables.pretty_table(
@@ -273,11 +274,14 @@ function IOM._show_method(
     timestamps = get_timestamps(results)
 
     # `get_resolution` returns `nothing` when there is a single timestamp (no
-    # interval to diff), so guard against `Dates.Minute(nothing)`.
+    # interval to diff), so guard against `nothing`.
     resolution = get_resolution(results)
     resolution_str =
-        isnothing(resolution) ? "N/A (single period)" :
-        string(Dates.Minute(resolution))
+        if isnothing(resolution)
+            "N/A (single period)"
+        else
+            string(Dates.canonicalize(resolution))
+        end
 
     if backend == :html
         println(io, "<p> Start: $(first(timestamps))</p>")
