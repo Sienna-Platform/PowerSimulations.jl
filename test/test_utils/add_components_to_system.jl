@@ -29,10 +29,11 @@ function get_copied_bus(
         name = PSY.get_name(bus) * "_copy",
         available = PSY.get_available(bus),
         bustype = ACBusTypes.PQ,
-        voltage_limits = PSY.get_voltage_limits(bus),
+        voltage_limits = PSY.get_voltage_limits(bus, u"CU"),
         base_voltage = PSY.get_base_voltage(bus),
         area = PSY.get_area(bus),
         load_zone = PSY.get_load_zone(bus),
+        input_basis = u"CU",
     )
     return copied_bus
 end
