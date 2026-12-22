@@ -68,3 +68,42 @@ end
     @test values["gen", "1", :].data == [1.0, 3.0]
     @test values["gen", "2", :].data == [2.0, 4.0]
 end
+
+@testset "Duration aux variables count steps of the decision state" begin
+    ts = DateTime("2024-01-01T00:00:00")
+    key = PSI.AuxVarKey(PSI.TimeDurationOn, ThermalStandard)
+    for resolution in Millisecond.((Second(90), Minute(1), Minute(5)))
+        state = PSI.SimulationState()
+        PSI.set_dataset!(
+            PSI.get_decision_states(state),
+            key,
+            PSI.InMemoryDataset(0.0, ts, resolution, 1, 4, ["gen"]),
+        )
+        store_data = DenseAxisArray([3.0 4.0], ["gen"], 1:2)
+        params = PSI.ModelStoreParams(
+            1, 2, 2 * resolution, 2 * resolution, 100.0, IS.make_uuid())
+        PSI.update_decision_state!(state, key, store_data, ts, params, :M)
+        @test PSI.get_decision_state_value(state, key)["gen", :].data ==
+              [6.0, 7.0, 8.0, 9.0]
+    end
+end
+
+@testset "An hourly model writes duration counts into a 5-minute decision state" begin
+    ts = DateTime("2024-01-01T00:00:00")
+    for aux_type in (PSI.TimeDurationOn, PSI.TimeDurationOff)
+        key = PSI.AuxVarKey(aux_type, ThermalStandard)
+        state = PSI.SimulationState()
+        PSI.set_dataset!(
+            PSI.get_decision_states(state),
+            key,
+            PSI.InMemoryDataset(0.0, ts, Millisecond(Minute(5)), 1, 24, ["gen"]),
+        )
+        store_data = DenseAxisArray([3.0 4.0], ["gen"], 1:2)
+        hour = Millisecond(Hour(1))
+        params = PSI.ModelStoreParams(1, 2, hour, hour, 100.0, IS.make_uuid())
+        PSI.update_decision_state!(state, key, store_data, ts, params, :M)
+        values = PSI.get_decision_state_value(state, key)
+        @test values["gen", 1] == 3 * 12
+        @test values["gen", 13] == 4 * 12
+    end
+end

@@ -735,15 +735,8 @@ function update_decision_state!(
     result_time_index = axes(store_data)[2]
     set_update_timestamp!(state_data, simulation_time)
 
-    if isone(resolution_ratio)
-        increment_per_period = 1.0
-    elseif state_resolution < Dates.Day(365) && state_resolution > Dates.Minute(1)
-        increment_per_period = Dates.value(Dates.Minute(state_resolution))
-    else
-        error("Incorrect Problem Resolution specification: $(state_resolution)")
-    end
-
     column_names = axes(store_data)[1]
+    # The value counts steps of the state, as the first row does.
     for t in result_time_index
         state_range = state_data_index:(state_data_index + offset)
         @assert_op state_range[end] <= get_num_rows(state_data)
@@ -753,7 +746,7 @@ function update_decision_state!(
             else
                 state_data.values[name, i] =
                     if store_data[name, t] > 0
-                        state_data.values[name, i - 1] + increment_per_period
+                        state_data.values[name, i - 1] + 1.0
                     else
                         0
                     end
