@@ -24,10 +24,9 @@ function run_startup_shutdown_test(
     sys::System;
     multistart::Bool = false,
     simulation = true,
-    in_memory_store::Bool = false,
 )
     model, res = if simulation
-        run_generic_mbc_sim(sys; multistart = multistart, in_memory_store = in_memory_store)
+        run_generic_mbc_sim(sys; multistart = multistart)
     else
         run_generic_mbc_prob(sys; multistart = multistart)
     end
@@ -243,28 +242,24 @@ affect the objective value, then compare the size of the objective value change 
 expectation computed manually.
 
 Pass `simulation = false` to use a single decision model, `true` for a full simulation.
-Pass `in_memory_store = true` to use an in-memory store for the simulation. Default is HDF5.
 """
 function run_startup_shutdown_obj_fun_test(
     sys1,
     sys2;
     multistart::Bool = false,
     simulation = true,
-    in_memory_store::Bool = false,
 )
     _, res1, decisions1, nullable_decisions1 =
         run_startup_shutdown_test(
             sys1;
             multistart = multistart,
             simulation = simulation,
-            in_memory_store = in_memory_store,
         )
     _, res2, decisions2, nullable_decisions2 =
         run_startup_shutdown_test(
             sys2;
             multistart = multistart,
             simulation = simulation,
-            in_memory_store = in_memory_store,
         )
 
     all_decisions1 = (decisions1..., nullable_decisions1...)
@@ -307,18 +302,14 @@ end
     add_startup_shutdown_ts_a!(sys2, true)
 
     for use_simulation in (false, true)
-        in_memory_store_opts = use_simulation ? [false, true] : [false]
-        for in_memory_store in in_memory_store_opts
-            (decisions1, decisions2) =
-                run_startup_shutdown_obj_fun_test(
-                    sys1,
-                    sys2;
-                    simulation = use_simulation,
-                    in_memory_store = in_memory_store,
-                )
-            # Make sure our tests included sufficent startups and shutdowns
-            @assert all(approx_geq_1.(decisions1))
-        end
+        (decisions1, decisions2) =
+            run_startup_shutdown_obj_fun_test(
+                sys1,
+                sys2;
+                simulation = use_simulation,
+            )
+        # Make sure our tests included sufficent startups and shutdowns
+        @assert all(approx_geq_1.(decisions1))
     end
 end
 
@@ -404,26 +395,22 @@ for decremental in (false, true)
                     tweak_for_decremental_initial!(baseline)
                 end
                 for use_simulation in (false, true)
-                    in_memory_store_opts = use_simulation ? [false, true] : [false]
-                    for in_memory_store in in_memory_store_opts
-                        decisions1, decisions2 =
-                            run_mbc_obj_fun_test(
-                                baseline,
-                                varying,
-                                comp_name,
-                                comp_type;
-                                is_decremental = decremental,
-                                has_initial_input = init_input_bool,
-                                simulation = use_simulation,
-                                in_memory_store = in_memory_store,
-                                device_to_formulation = device_to_formulation,
-                            )
-                        if !all(isapprox.(decisions1, decisions2))
-                            @error decisions1
-                            @error decisions2
-                        end
-                        @assert all(approx_geq_1.(decisions1))
+                    decisions1, decisions2 =
+                        run_mbc_obj_fun_test(
+                            baseline,
+                            varying,
+                            comp_name,
+                            comp_type;
+                            is_decremental = decremental,
+                            has_initial_input = init_input_bool,
+                            simulation = use_simulation,
+                            device_to_formulation = device_to_formulation,
+                        )
+                    if !all(isapprox.(decisions1, decisions2))
+                        @error decisions1
+                        @error decisions2
                     end
+                    @assert all(approx_geq_1.(decisions1))
                 end
             end
         end
@@ -436,27 +423,23 @@ for decremental in (false, true)
             set_name!(varying, "varying")
 
             for use_simulation in (false, true)
-                in_memory_store_opts = use_simulation ? [false, true] : [false]
-                for in_memory_store in in_memory_store_opts
-                    decisions1, decisions2 =
-                        run_mbc_obj_fun_test(
-                            baseline,
-                            varying,
-                            comp_name,
-                            comp_type;
-                            is_decremental = decremental,
-                            has_initial_input = init_input_bool,
-                            simulation = use_simulation,
-                            in_memory_store = in_memory_store,
-                            filename = SAVE_FILES ? "slopes_" : nothing,
-                            device_to_formulation = device_to_formulation,
-                        )
-                    if !all(isapprox.(decisions1, decisions2))
-                        @error decisions1
-                        @error decisions2
-                    end
-                    @assert all(approx_geq_1.(decisions1))
+                decisions1, decisions2 =
+                    run_mbc_obj_fun_test(
+                        baseline,
+                        varying,
+                        comp_name,
+                        comp_type;
+                        is_decremental = decremental,
+                        has_initial_input = init_input_bool,
+                        simulation = use_simulation,
+                        filename = SAVE_FILES ? "slopes_" : nothing,
+                        device_to_formulation = device_to_formulation,
+                    )
+                if !all(isapprox.(decisions1, decisions2))
+                    @error decisions1
+                    @error decisions2
                 end
+                @assert all(approx_geq_1.(decisions1))
             end
         end
 
@@ -468,27 +451,23 @@ for decremental in (false, true)
             set_name!(varying, "varying")
 
             for use_simulation in (false, true)
-                in_memory_store_opts = use_simulation ? [false, true] : [false]
-                for in_memory_store in in_memory_store_opts
-                    decisions1, decisions2 =
-                        run_mbc_obj_fun_test(
-                            baseline,
-                            varying,
-                            comp_name,
-                            comp_type;
-                            is_decremental = decremental,
-                            has_initial_input = init_input_bool,
-                            simulation = use_simulation,
-                            in_memory_store = in_memory_store,
-                            filename = SAVE_FILES ? "breakpoints_" : nothing,
-                            device_to_formulation = device_to_formulation,
-                        )
-                    if !all(isapprox.(decisions1, decisions2))
-                        @error decisions1
-                        @error decisions2
-                    end
-                    @assert all(approx_geq_1.(decisions1))
+                decisions1, decisions2 =
+                    run_mbc_obj_fun_test(
+                        baseline,
+                        varying,
+                        comp_name,
+                        comp_type;
+                        is_decremental = decremental,
+                        has_initial_input = init_input_bool,
+                        simulation = use_simulation,
+                        filename = SAVE_FILES ? "breakpoints_" : nothing,
+                        device_to_formulation = device_to_formulation,
+                    )
+                if !all(isapprox.(decisions1, decisions2))
+                    @error decisions1
+                    @error decisions2
                 end
+                @assert all(approx_geq_1.(decisions1))
             end
         end
 
@@ -505,32 +484,23 @@ for decremental in (false, true)
                 filename = nothing
             end
             for use_simulation in (false, true)
-                local in_memory_store_opts
-                if use_simulation
-                    in_memory_store_opts = [false, true]
-                else
-                    in_memory_store_opts = [false]
+                decisions1, decisions2 =
+                    run_mbc_obj_fun_test(
+                        baseline,
+                        varying,
+                        comp_name,
+                        comp_type;
+                        simulation = use_simulation,
+                        has_initial_input = init_input_bool,
+                        is_decremental = decremental,
+                        filename = filename,
+                        device_to_formulation = device_to_formulation,
+                    )
+                if !all(isapprox.(decisions1, decisions2))
+                    @error decisions1
+                    @error decisions2
                 end
-                for in_memory_store in in_memory_store_opts
-                    decisions1, decisions2 =
-                        run_mbc_obj_fun_test(
-                            baseline,
-                            varying,
-                            comp_name,
-                            comp_type;
-                            simulation = use_simulation,
-                            in_memory_store = in_memory_store,
-                            has_initial_input = init_input_bool,
-                            is_decremental = decremental,
-                            filename = filename,
-                            device_to_formulation = device_to_formulation,
-                        )
-                    if !all(isapprox.(decisions1, decisions2))
-                        @error decisions1
-                        @error decisions2
-                    end
-                    @assert all(approx_geq_1.(decisions1))
-                end
+                @assert all(approx_geq_1.(decisions1))
             end
         end
 
@@ -929,34 +899,28 @@ end
 @testset "Test 3d results" begin
     # TODO: Test actual values
     varying = build_sys_incr(true, true, true)
-    for in_memory_store in (false, true)
-        # model1, res1 = run_generic_mbc_sim(baseline)
-        model2, res2 = run_generic_mbc_sim(varying; in_memory_store = in_memory_store)
-        parameters = read_parameters(res2)
-        @test haskey(
-            parameters,
+    # model1, res1 = run_generic_mbc_sim(baseline)
+    model2, res2 = run_generic_mbc_sim(varying)
+    parameter_names = PA.list_dataset_names(res2, PA.ParameterName)
+    breakpoint_key = PA.ParameterName(
+        PSI.IncrementalPiecewiseLinearBreakpointParameter, ThermalStandard)
+    @test PA.get_name(breakpoint_key) in parameter_names
+    for df in values(PA.read_executions(res2, breakpoint_key))
+        @test names(df) == ["DateTime", "name", "name2", "value"]
+    end
+    for (key, df) in PA.read_realized(res2, PA.ParameterName.(parameter_names))
+        if key in (
             "IncrementalPiecewiseLinearBreakpointParameter__ThermalStandard",
-        )
-        for df in
-            values(
-            parameters["IncrementalPiecewiseLinearBreakpointParameter__ThermalStandard"],
+            "IncrementalPiecewiseLinearSlopeParameter__ThermalStandard",
+            "StartupCostParameter__ThermalStandard",
         )
             @test names(df) == ["DateTime", "name", "name2", "value"]
+        else
+            @test names(df) == ["DateTime", "name", "value"]
         end
-        for (key, df) in read_realized_parameters(res2)
-            if key in (
-                "IncrementalPiecewiseLinearBreakpointParameter__ThermalStandard",
-                "IncrementalPiecewiseLinearSlopeParameter__ThermalStandard",
-                "StartupCostParameter__ThermalStandard",
-            )
-                @test names(df) == ["DateTime", "name", "name2", "value"]
-            else
-                @test names(df) == ["DateTime", "name", "value"]
-            end
-        end
-
-        # TODO: Test actual values
     end
+
+    # TODO: Test actual values
 end
 
 @testset "MarketBidCost decremental basic: simulation" begin
@@ -1017,15 +981,11 @@ end
     sys_constant_ts =
         make_5_bus_with_ie_ts(false, false, false, false; name = "sys_constant_ts")
 
-    for use_simulation in (false, true),
-        in_memory_store in (use_simulation ? (false, true) : (false,)),
-        reservation in (false, true)
-
+    for use_simulation in (false, true), reservation in (false, true)
         run_iec_sim(sys_constant_ts,
             IEC_COMPONENT_NAME,
             IECComponentType;
             simulation = use_simulation,
-            in_memory_store = in_memory_store,
             reservation = true,
         )
     end

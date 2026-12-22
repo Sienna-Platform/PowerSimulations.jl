@@ -1,4 +1,4 @@
-function test_single_stage_sequential(in_memory, rebuild, export_model)
+function test_single_stage_sequential(rebuild, export_model)
     tmp_dir = mktempdir(; cleanup = true)
     template_ed = get_template_nomin_ed_simulation()
     c_sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
@@ -26,15 +26,14 @@ function test_single_stage_sequential(in_memory, rebuild, export_model)
     )
     build_out = build!(sim_single)
     @test build_out == PSI.SimulationBuildStatus.BUILT
-    execute_out = execute!(sim_single; in_memory = in_memory)
+    execute_out = execute!(sim_single)
     @test execute_out == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     return tmp_dir
 end
 
 @testset "Single stage sequential tests" begin
-    for in_memory in (true, false), rebuild in (true, false)
+    for rebuild in (true, false)
         test_single_stage_sequential(
-            in_memory,
             rebuild,
             PSI.OptimizationModelExportFormat.NONE,
         )
@@ -78,7 +77,7 @@ POM.construct_device!(
     sim = Simulation(; name = "rebuild_time", steps = 2, models, sequence,
         simulation_folder = mktempdir(; cleanup = true))
     @test build!(sim) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     t0 = PSI.get_initial_time(sim)
     @test PROBED_INITIAL_TIMES == [t0, t0 + IOM.get_interval(sequence, :ED)]
     # The model's clock is back on the simulation's initial time.
@@ -93,7 +92,7 @@ end
         (PSI.OptimizationModelExportFormat.LP, ".lp", ".json"),
         (PSI.OptimizationModelExportFormat.MOF, ".json", ".lp"),
     )
-        folder = test_single_stage_sequential(true, false, fmt)
+        folder = test_single_stage_sequential(false, fmt)
         test_path =
             joinpath(folder, "consecutive", "problems", "ED", "optimization_model_exports")
         @test ispath(test_path)
@@ -104,7 +103,7 @@ end
     end
 end
 
-function test_2_stage_decision_models_with_feedforwards(in_memory)
+function test_2_stage_decision_models_with_feedforwards()
     template_uc = get_template_basic_uc_simulation()
     template_ed = get_template_nomin_ed_simulation()
     set_device_model!(template_ed, InterruptiblePowerLoad, StaticPowerLoad)
@@ -164,14 +163,12 @@ function test_2_stage_decision_models_with_feedforwards(in_memory)
 
     build_out = build!(sim; console_level = Logging.Error)
     @test build_out == PSI.SimulationBuildStatus.BUILT
-    execute_out = execute!(sim; in_memory = in_memory)
+    execute_out = execute!(sim)
     @test execute_out == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "2-Stage Decision Models with FeedForwards" begin
-    for in_memory in (true, false)
-        test_2_stage_decision_models_with_feedforwards(in_memory)
-    end
+    test_2_stage_decision_models_with_feedforwards()
 end
 
 @testset "Test Simulation Utils" begin
@@ -357,19 +354,16 @@ end
     execute_out = execute!(sim)
     @test execute_out == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    results = SimulationResults(sim)
-    for name in list_decision_problems(results)
-        res = get_decision_problem_results(results, name)
-        parameters = read_realized_parameters(res)
+    results = PA.load_simulation_outputs(get_outputs_folder(sim))
+    for name in PA.list_model_names(results)
+        res = PA.get_model_outputs(results, name)
+        parameters = PA.list_dataset_names(res, PA.ParameterName)
         @test !isempty(parameters)
-        for (key, df1) in parameters
-            df2 = read_realized_parameter(res, key)
-            @test df1 == df2
-        end
+        @test all(!isempty, values(PA.read_realized(res, PA.ParameterName.(parameters))))
     end
 end
 
-function test_3_stage_simulation_with_feedforwards(in_memory)
+function test_3_stage_simulation_with_feedforwards()
     sys_rts_da = PSB.build_system(PSISystems, "modified_RTS_GMLC_DA_sys")
     sys_rts_rt = PSB.build_system(PSISystems, "modified_RTS_GMLC_RT_sys")
     sys_rts_ha = deepcopy(sys_rts_rt)
@@ -435,17 +429,15 @@ function test_3_stage_simulation_with_feedforwards(in_memory)
     )
     build_out = build!(sim)
     @test build_out == PSI.SimulationBuildStatus.BUILT
-    execute_out = execute!(sim; in_memory = in_memory)
+    execute_out = execute!(sim)
     @test execute_out == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 end
 
 @testset "Test 3 stage simulation with FeedForwards" begin
-    for in_memory in (true, false)
-        test_3_stage_simulation_with_feedforwards(in_memory)
-    end
+    test_3_stage_simulation_with_feedforwards()
 end
 
-function test_2_stage_fix_value_feedforward(in_memory)
+function test_2_stage_fix_value_feedforward()
     template_uc = get_template_basic_uc_simulation()
     template_ed = get_template_nomin_ed_simulation()
     set_device_model!(template_ed, ThermalStandard, ThermalBasicUnitCommitment)
@@ -490,17 +482,11 @@ function test_2_stage_fix_value_feedforward(in_memory)
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = in_memory) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    results = SimulationResults(sim)
-    on_uc = read_realized_variable(
-        get_decision_problem_results(results, "UC"),
-        "OnVariable__ThermalStandard",
-    )
-    on_ed = read_realized_variable(
-        get_decision_problem_results(results, "ED"),
-        "OnVariable__ThermalStandard",
-    )
+    on_key = PA.VariableName(OnVariable, ThermalStandard)
+    on_uc = PA.read_realized(model_outputs(sim, "UC"), on_key)
+    on_ed = PA.read_realized(model_outputs(sim, "ED"), on_key)
     # Each ED commitment is fixed to the UC commitment of the hour it falls in.
     on_ed.hour = floor.(on_ed.DateTime, Hour)
     joined = innerjoin(
@@ -514,9 +500,7 @@ function test_2_stage_fix_value_feedforward(in_memory)
 end
 
 @testset "2-Stage Decision Models with FixValueFeedforward" begin
-    for in_memory in (true, false)
-        test_2_stage_fix_value_feedforward(in_memory)
-    end
+    test_2_stage_fix_value_feedforward()
 end
 
 function _fix_value_feedforward_simulation(
@@ -609,7 +593,7 @@ end
     for (sim, model_name) in ((feedforward, "ED"), (market_bid, "UC"), (fuel_cost, "UC"))
         @test build!(sim; console_level = Logging.Error) ==
               PSI.SimulationBuildStatus.BUILT
-        @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+        @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
         model = PSI.get_simulation_model(sim, Symbol(model_name))
         # Back to the last solved window, so the update reads data the run has.
         IOM.set_execution_count!(model, IOM.get_execution_count(model) - 1)
@@ -618,26 +602,19 @@ end
     end
 end
 
-function _realized_variables(results)
-    values = Dict{String, DataFrame}()
-    for key in list_variable_names(results)
-        df = read_realized_variable(results, key)
-        values[key] = sort(df, names(df))
-    end
-    return values
-end
-
-function _realized_variables(sim::Simulation, model_names)
-    results = SimulationResults(sim)
+function _realized_variables(o::PA.LoadedOutputs)
+    keys = PA.VariableName.(PA.list_dataset_names(o, PA.VariableName))
     return Dict(
-        name => _realized_variables(get_decision_problem_results(results, name)) for
-        name in model_names
+        name => sort(df, names(df)) for (name, df) in PA.read_realized(o, keys)
     )
 end
 
-function _run(sim; in_memory = true)
+_realized_variables(sim::Simulation, model_names) =
+    Dict(name => _realized_variables(model_outputs(sim, name)) for name in model_names)
+
+function _run(sim)
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = in_memory) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
     return sim
 end
 
@@ -650,18 +627,16 @@ function _is_emptied(model)
 end
 
 @testset "Released models leave the simulation results unchanged" begin
-    for rebuild_model in (false, true), in_memory in (true, false)
+    for rebuild_model in (false, true)
         kept = _run(
-            _fix_value_feedforward_simulation(2; rebuild_model = rebuild_model);
-            in_memory = in_memory,
+            _fix_value_feedforward_simulation(2; rebuild_model = rebuild_model),
         )
         released = _run(
             _fix_value_feedforward_simulation(
                 2;
                 rebuild_model = rebuild_model,
                 released = ("UC", "ED"),
-            );
-            in_memory = in_memory,
+            ),
         )
         @test _realized_variables(released, ("UC", "ED")) ==
               _realized_variables(kept, ("UC", "ED"))
@@ -736,10 +711,11 @@ end
         simulation_folder = mktempdir(; cleanup = true),
     )
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = false) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    results = SimulationResults(sim)
-    uc = get_decision_problem_results(results, "UC")
-    time_on = read_realized_aux_variable(uc, "TimeDurationOn__ThermalStandard")
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    time_on = PA.read_realized(
+        model_outputs(sim, "UC"),
+        PA.AuxVariableName(TimeDurationOn, ThermalStandard),
+    )
     alta = time_on[time_on.name .== "Alta", :value]
     @test !isempty(alta)
     @test all(isfinite, alta)
@@ -779,14 +755,12 @@ function _realized_power_with_unit_left_out(model, unit)
     sim = Simulation(; name = "different_units", steps = 2, models, sequence,
         simulation_folder = mktempdir(; cleanup = true))
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = false) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    results = SimulationResults(sim)
+    power_key = PA.VariableName(ActivePowerVariable, ThermalStandard)
     return Dict(
-        name => read_realized_variable(
-            get_decision_problem_results(results, name),
-            "ActivePowerVariable__ThermalStandard",
-        ) for name in ("UC", "ED")
+        name => PA.read_realized(model_outputs(sim, name), power_key) for
+        name in ("UC", "ED")
     )
 end
 
@@ -861,16 +835,15 @@ _on_by_hour(df) = Dict((row.DateTime, row.name) => row.value for row in eachrow(
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
     # Each feedforward's source model holds every unit of its target, so none is restricted.
     @test_logs min_level = Logging.Warn PSI._check_state_sources(sim)
-    @test execute!(sim; in_memory = false) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
     on_key = PSI.VariableKey(OnVariable, ThermalStandard)
     state_data = PSI.get_decision_state_data(PSI.get_simulation_state(sim), on_key)
     @test issetequal(axes(state_data.values)[1], all_units)
 
-    results = SimulationResults(sim)
-    on(name) = read_realized_variable(
-        get_decision_problem_results(results, name),
-        "OnVariable__ThermalStandard",
+    on(name) = PA.read_realized(
+        model_outputs(sim, name),
+        PA.VariableName(OnVariable, ThermalStandard),
     )
     d1_on = _on_by_hour(on("D1"))
     d2 = on("D2")
@@ -879,9 +852,9 @@ _on_by_hour(df) = Dict((row.DateTime, row.name) => row.value for row in eachrow(
     @test all(row -> d1_on[(row.DateTime, row.name)] ≈ row.value, eachrow(d2))
     d2_on = _on_by_hour(d2)
 
-    status = read_parameter(
-        get_decision_problem_results(results, "D3"),
-        "OnStatusParameter__ThermalStandard",
+    status = PA.read_executions(
+        model_outputs(sim, "D3"),
+        PA.ParameterName("OnStatusParameter__ThermalStandard"),
     )
     @test length(status) == 48
     compared = 0

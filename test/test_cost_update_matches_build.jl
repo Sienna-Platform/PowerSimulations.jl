@@ -115,7 +115,7 @@ function update_vs_fresh_build(make_model, sys, types::Type...)
         sequence = sequence, initial_time = first(initial_times),
         simulation_folder = mktempdir())
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
     fresh = make_model(sys; initial_time = initial_times[2])
     @test build!(fresh; output_dir = mktempdir(), console_level = Logging.Error) ==

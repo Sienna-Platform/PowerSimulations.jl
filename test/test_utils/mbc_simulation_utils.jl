@@ -127,6 +127,34 @@ read_parameter_dict(
 ) =
     _maybe_upgrade_to_dict(read_parameter(res, par_name, comp_type))
 
+read_variable_dict(
+    res::PA.LoadedOutputs,
+    var_name::Type{<:PSI.VariableType},
+    comp_type::Type{<:PSY.Component},
+) = PA.read_executions(res, PA.VariableName(var_name, comp_type))
+read_parameter_dict(
+    res::PA.LoadedOutputs,
+    par_name::Type{<:PSI.ParameterType},
+    comp_type::Type{<:PSY.Component},
+) = PA.read_executions(res, PA.ParameterName(par_name, comp_type))
+
+# A single problem has in-memory outputs, a simulation has an outputs file.
+_objective_values(res::OptimizationProblemOutputs) =
+    PSI.read_optimizer_stats(res)[!, "objective_value"]
+_objective_values(res::PA.LoadedOutputs) =
+    PA.read_output_table(res, "optimizer_stats")[!, "objective_value"]
+
+_test_breakpoints(::OptimizationProblemOutputs, actual, expected) =
+    @test all(isapprox.(actual, expected))
+
+# The outputs file labels breakpoints as system base but stores the offer curve's own MW
+# values, so PowerAnalytics scales them by the base power.
+function _test_breakpoints(res::PA.LoadedOutputs, actual, expected)
+    @test_broken all(isapprox.(actual, expected))
+    @test all(isapprox.(actual ./ PA.get_base_power(res), expected))
+    return
+end
+
 function _read_one_value(res, var_name, gentype, unit_name)
     df = @chain begin
         vcat(values(read_variable_dict(res, var_name, gentype))...)
@@ -213,7 +241,6 @@ end
 function run_generic_mbc_sim(
     sys::System;
     multistart::Bool = false,
-    in_memory_store::Bool = false,
     standard::Bool = false,
     test_success = true,
     filename::Union{String, Nothing} = nothing,
@@ -250,12 +277,9 @@ function run_generic_mbc_sim(
     )
 
     test_success && @test build!(sim) == PSI.SimulationBuildStatus.BUILT
-    test_success &&
-        @test execute!(sim; in_memory = in_memory_store) ==
-              PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    test_success && @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    sim_res = SimulationResults(sim)
-    res = get_decision_problem_results(sim_res, "UC")
+    res = model_outputs(sim, "UC")
     if !isnothing(filename)
         adj = is_decremental ? "decr" : "incr"
         save_objective_function(
@@ -282,7 +306,6 @@ function run_mbc_sim(
     has_initial_input::Bool = true,
     is_decremental::Bool = false,
     simulation = true,
-    in_memory_store = false,
     standard = false,
     filename::Union{String, Nothing} = nothing,
     device_to_formulation = FormulationDict(),
@@ -290,7 +313,6 @@ function run_mbc_sim(
     model, res = if simulation
         run_generic_mbc_sim(
             sys;
-            in_memory_store = in_memory_store,
             standard = standard,
             filename = filename,
             is_decremental = is_decremental,
@@ -326,8 +348,8 @@ function run_mbc_sim(
     # Both bp_param and sl_param are SortedDict{DateTime, DataFrame}.
     # Columns: :DateTime, :name ("Test Unit1"), :name2 ("tranche_1"),
     # and :value (breakpoints for bp_param, slopes for sl_param).
-    bp_param = _maybe_upgrade_to_dict(read_parameter(res, bp_param_type, T))
-    sl_param = _maybe_upgrade_to_dict(read_parameter(res, sl_param_type, T))
+    bp_param = read_parameter_dict(res, bp_param_type, T)
+    sl_param = read_parameter_dict(res, sl_param_type, T)
 
     # We can compare the raw PiecewiseStepData values directly against read_parameter
     # results because: (1) time-variant offer curve time series are always in natural units
@@ -362,7 +384,7 @@ function run_mbc_sim(
                 # actual may be longer than expected due to padding (see _unwrap_for_param)
                 @test length(actual_bp) >= length(expected_bp)
                 @test length(actual_sl) >= length(expected_sl)
-                @test all(isapprox.(actual_bp[1:length(expected_bp)], expected_bp))
+                _test_breakpoints(res, actual_bp[1:length(expected_bp)], expected_bp)
                 @test all(isapprox.(actual_sl[1:length(expected_sl)], expected_sl))
             end
         end
@@ -542,8 +564,8 @@ function obj_fun_test_helper(
         ground_truth_diff = total1 .- total2
     end
 
-    obj1 = PSI.read_optimizer_stats(res1)[!, "objective_value"]
-    obj2 = PSI.read_optimizer_stats(res2)[!, "objective_value"]
+    obj1 = _objective_values(res1)
+    obj2 = _objective_values(res2)
     obj_diff = obj2 .- obj1
 
     # Make sure there is some real difference between the two scenarios
@@ -580,7 +602,6 @@ function run_mbc_obj_fun_test(
     is_decremental::Bool = false,
     has_initial_input::Bool = true,
     simulation = true,
-    in_memory_store = false,
     filename::Union{String, Nothing} = nothing,
     device_to_formulation = FormulationDict(),
 ) where {T <: PSY.Component}
@@ -590,7 +611,6 @@ function run_mbc_obj_fun_test(
         :is_decremental => is_decremental,
         :has_initial_input => has_initial_input,
         :simulation => simulation,
-        :in_memory_store => in_memory_store,
         :filename => filename,
         :device_to_formulation => device_to_formulation,
     )
@@ -632,22 +652,13 @@ function run_mbc_obj_fun_test(
             has_initial_input = has_initial_input,
             device_to_formulation = device_to_formulation)
 
-    success = obj_fun_test_helper(
+    obj_fun_test_helper(
         ground_truth_1,
         ground_truth_2,
         res1,
         res2;
         is_decremental = is_decremental,
     )
-    #=
-    if !success
-        @error ground_truth_1
-        @error ground_truth_2
-        obj1 = PSI.read_optimizer_stats(res1)[!, "objective_value"]
-        obj2 = PSI.read_optimizer_stats(res2)[!, "objective_value"]
-        @error obj1
-        @error obj2
-    end=#
     return decisions1, decisions2
 end
 
@@ -691,8 +702,8 @@ function test_generic_mbc_equivalence(
             kwargs_dict[:filename] = filename_in * get_name(sys1)
         end
         _, res1 = runner(sys1; kwargs_dict...)
-        obj_val_0 = PSI.read_optimizer_stats(res0)[!, "objective_value"]
-        obj_val_1 = PSI.read_optimizer_stats(res1)[!, "objective_value"]
+        obj_val_0 = _objective_values(res0)
+        obj_val_1 = _objective_values(res1)
         @test isapprox(obj_val_0, obj_val_1; atol = 0.0001)
     end
 end

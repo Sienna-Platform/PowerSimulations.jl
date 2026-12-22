@@ -125,16 +125,14 @@ end
 
 # Analogous to run_mbc_obj_fun_test in test_utils/mbc_simulation_utils.jl
 function run_iec_obj_fun_test(sys1, sys2, comp_name::String, ::Type{T};
-    simulation = true, in_memory_store = false, reservation = false,
+    simulation = true, reservation = false,
 ) where {T <: PSY.Component}
     _, res1, decisions1, nullable_decisions1 = run_iec_sim(sys1, comp_name, T;
         simulation = simulation,
-        in_memory_store = in_memory_store,
         reservation = reservation,
     )
     _, res2, decisions2, nullable_decisions2 = run_iec_sim(sys2, comp_name, T;
         simulation = simulation,
-        in_memory_store = in_memory_store,
         reservation = reservation,
     )
 
@@ -149,12 +147,12 @@ function run_iec_obj_fun_test(sys1, sys2, comp_name::String, ::Type{T};
     ground_truth_1 = cost_due_to_time_varying_iec(sys1, res1, T)
     ground_truth_2 = cost_due_to_time_varying_iec(sys2, res2, T)
 
-    success = obj_fun_test_helper(ground_truth_1, ground_truth_2, res1, res2)
+    obj_fun_test_helper(ground_truth_1, ground_truth_2, res1, res2)
     return decisions1, decisions2
 end
 
 function run_iec_sim(sys::System, comp_name::String, ::Type{T};
-    simulation = true, in_memory_store = false, reservation = false,
+    simulation = true, reservation = false,
 ) where {T <: PSY.Component}
     device_to_formulation = FormulationDict(
         Source => DeviceModel(
@@ -166,7 +164,6 @@ function run_iec_sim(sys::System, comp_name::String, ::Type{T};
     model, res = if simulation
         run_generic_mbc_sim(
             sys;
-            in_memory_store = in_memory_store,
             device_to_formulation = device_to_formulation,
             optimizer = HiGHS_optimizer_tight_gap,
         )
@@ -197,8 +194,8 @@ function run_iec_sim(sys::System, comp_name::String, ::Type{T};
         else
             PSI.IncrementalPiecewiseLinearSlopeParameter
         end
-        bp_param = _maybe_upgrade_to_dict(read_parameter(res, bp_param_type, T))
-        sl_param = _maybe_upgrade_to_dict(read_parameter(res, sl_param_type, T))
+        bp_param = read_parameter_dict(res, bp_param_type, T)
+        sl_param = read_parameter_dict(res, sl_param_type, T)
         for (step_dt, bp_step_df) in pairs(bp_param)
             sl_step_df = sl_param[step_dt]
             for gen_name in unique(bp_step_df.name)
@@ -227,7 +224,7 @@ function run_iec_sim(sys::System, comp_name::String, ::Type{T};
                     # actual may be longer than expected due to padding (see _unwrap_for_param)
                     @test length(actual_bp) >= length(expected_bp)
                     @test length(actual_sl) >= length(expected_sl)
-                    @test all(isapprox.(actual_bp[1:length(expected_bp)], expected_bp))
+                    _test_breakpoints(res, actual_bp[1:length(expected_bp)], expected_bp)
                     @test all(isapprox.(actual_sl[1:length(expected_sl)], expected_sl))
                 end
             end
@@ -346,22 +343,19 @@ function iec_obj_fun_test_wrapper(
     use_simulation_opts = (false, true),
 )
     for use_simulation in use_simulation_opts
-        for in_memory_store in (use_simulation ? (false, true) : (false,))
-            decisions1, decisions2 = run_iec_obj_fun_test(
-                sys_constant,
-                sys_varying,
-                IEC_COMPONENT_NAME,
-                IECComponentType;
-                simulation = use_simulation,
-                in_memory_store = in_memory_store,
-                reservation = reservation,
-            )
+        decisions1, decisions2 = run_iec_obj_fun_test(
+            sys_constant,
+            sys_varying,
+            IEC_COMPONENT_NAME,
+            IECComponentType;
+            simulation = use_simulation,
+            reservation = reservation,
+        )
 
-            if !all(isapprox.(decisions1, decisions2))
-                @error decisions1
-                @error decisions2
-            end
-            @assert all(approx_geq_1.(decisions1))
+        if !all(isapprox.(decisions1, decisions2))
+            @error decisions1
+            @error decisions2
         end
+        @assert all(approx_geq_1.(decisions1))
     end
 end
