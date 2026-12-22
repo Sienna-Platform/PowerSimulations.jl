@@ -369,13 +369,12 @@ end
     end
 end
 
-# Park City offers `first_curve` in the first window and `later_curve` in the later windows.
-function _add_two_window_series!(sys, unit, first_curve, later_curve)
-    horizon_count = IS.get_horizon_count(
-        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
-    initial_times = collect(PSY.get_forecast_initial_times(sys))
+# `first_curve` in the first window and `later_curve` in the later windows.
+function _two_window_series(sys, name, first_curve, later_curve)
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
     data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
-    for (w, initial_time) in enumerate(initial_times)
+    for (w, initial_time) in enumerate(PSY.get_forecast_initial_times(sys))
         curve = if w == 1
             first_curve
         else
@@ -383,14 +382,12 @@ function _add_two_window_series!(sys, unit, first_curve, later_curve)
         end
         data[initial_time] = fill(curve, horizon_count)
     end
-    ts = Deterministic(;
-        name = "two_window_offer",
-        data = data,
-        resolution = first(PSY.get_time_series_resolutions(sys)),
-        interval = PSY.get_forecast_interval(sys),
-    )
-    return add_time_series!(sys, unit, ts)
+    return Deterministic(; name = name, data = data, resolution = resolution,
+        interval = PSY.get_forecast_interval(sys))
 end
+
+_add_two_window_series!(sys, unit, first_curve, later_curve) = add_time_series!(
+    sys, unit, _two_window_series(sys, "two_window_offer", first_curve, later_curve))
 
 function _two_window_offer_system(first_curve, later_curve)
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
@@ -450,40 +447,32 @@ end
         model, PSI.SimulationState())
 end
 
-@testset "In-place demand curve update checks that each new window starts at 0" begin
+# A built model whose demand curve reserve moves to `later_curve` in the second window.
+function _two_window_ordc_model(later_curve)
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
     static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
     ordc = OnlineReserve{ReserveUp}(;
         name = "ORDC_TS", available = true, time_frame = PSY.get_time_frame(static_ordc))
     add_service!(sys, ordc, get_components(ThermalStandard, sys))
-    horizon_count = IS.get_horizon_count(
-        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
-    initial_times = collect(PSY.get_forecast_initial_times(sys))
-    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
-    for (w, initial_time) in enumerate(initial_times)
-        start = if w == 1
-            0.0
-        else
-            10.0
-        end
-        data[initial_time] = fill(
-            PiecewiseStepData([start, 20.0, 40.0], [150.0, 27.5]), horizon_count)
-    end
-    ts = Deterministic(;
-        name = "variable_cost",
-        data = data,
-        resolution = first(PSY.get_time_series_resolutions(sys)),
-        interval = PSY.get_forecast_interval(sys),
-    )
-    key = add_time_series!(sys, ordc, ts)
+    first_curve = PiecewiseStepData([0.0, 20.0, 40.0], [150.0, 27.5])
+    key = add_time_series!(
+        sys, ordc, _two_window_series(sys, "variable_cost", first_curve, later_curve))
     PSY.set_variable!(ordc, PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
     model = DecisionModel(_ordc_template(), sys; optimizer = HiGHS_optimizer,
         horizon = Hour(24), interval = Hour(24))
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
+    return model
+end
+
+@testset "Demand curve update checks each new window as the build does" begin
+    from_10 = PiecewiseStepData([10.0, 20.0, 40.0], [150.0, 27.5])
     @test_throws "starts at 0.1. It must start at 0.0 (system base per unit, time step 1)." PSI.update_parameters!(
-        model, PSI.SimulationState())
+        _two_window_ordc_model(from_10), PSI.SimulationState())
+    non_concave = PiecewiseStepData([0.0, 20.0, 40.0], [27.5, 150.0])
+    @test_throws "OnlineReserve ORDC_TS is non-concave at time step 1" PSI.update_parameters!(
+        _two_window_ordc_model(non_concave), PSI.SimulationState())
 end
 
 @testset "In-place reserve offer update checks the curvature of each new window" begin
