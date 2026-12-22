@@ -125,13 +125,9 @@ get_simulation_model(s::Simulation, name) = get_simulation_model(get_models(s), 
 get_models(sim::Simulation) = sim.models
 get_simulation_dir(sim::Simulation) = dirname(sim.internal.logs_dir)
 get_simulation_files_dir(sim::Simulation) = sim.internal.sim_files_dir
-get_store_dir(sim::Simulation) = sim.internal.store_dir
 get_simulation_status(sim::Simulation) = sim.internal.status
 get_simulation_build_status(sim::Simulation) = sim.internal.build_status
 get_simulation_state(sim::Simulation) = sim.internal.simulation_state
-set_simulation_store!(sim::Simulation, store) = sim.internal.store = store
-get_simulation_store(sim::Simulation) = sim.internal.store
-get_results_dir(sim::Simulation) = sim.internal.results_dir
 get_models_dir(sim::Simulation) = sim.internal.models_dir
 
 IOM.get_interval(sim::Simulation, name::Symbol) = get_interval(sim.sequence, name)
@@ -458,40 +454,6 @@ function _initialize_simulation_state!(sim::Simulation)
     return
 end
 
-_keep_in_cache(::Union{ConstraintKey, VariableKey, AuxVarKey}) = true
-_keep_in_cache(::Union{ParameterKey, ExpressionKey}) = false
-_requirement_array(model, key, value) = _output_source(model, key, value)
-
-function _get_model_store_requirements!(
-    rules::CacheFlushRules,
-    model::IOM.AbstractOptimizationModel,
-    num_rows::Int,
-)
-    model_name = get_name(model)
-    horizon_count = get_horizon(model) ÷ get_resolution(model)
-    reqs = SimulationModelStoreRequirements()
-    container = get_optimization_container(model)
-    for (field, getter) in (
-        (:duals, get_duals),
-        (:parameters, get_parameters),
-        (:variables, get_variables),
-        (:aux_variables, get_aux_variables),
-        (:expressions, get_expressions),
-    )
-        for (key, value) in getter(container)
-            !should_write_resulting_value(key) && continue
-            getfield(reqs, field)[key] = _calc_dimensions(
-                _requirement_array(model, key, value),
-                key,
-                num_rows,
-                horizon_count,
-            )
-            add_rule!(rules, model_name, key, _keep_in_cache(key))
-        end
-    end
-    return reqs
-end
-
 # The columns `model` writes for `key`; the component axis comes first.
 function _model_columns(model::IOM.AbstractOptimizationModel, key::OptimizationContainerKey)
     container = get_optimization_container(model)
@@ -499,107 +461,10 @@ function _model_columns(model::IOM.AbstractOptimizationModel, key::OptimizationC
     return get_column_names_from_axis_array(key, _output_source(model, key, value))
 end
 
-_writes_key(::Nothing, ::OptimizationContainerKey) = false
 function _writes_key(model::IOM.AbstractOptimizationModel, key::OptimizationContainerKey)
     should_write_resulting_value(key) || return false
     container = get_optimization_container(model)
     return haskey(getfield(container, get_store_container_type(key)), key)
-end
-
-# The emulator store holds the emulator's own outputs for the keys it writes and the system
-# state for the others. The system state can hold more components than the emulator has.
-function _emulation_store_columns(sim::Simulation, key, state_values::InMemoryDataset)
-    em = get_emulation_model(get_models(sim))
-    _writes_key(em, key) && return _model_columns(em, key)
-    return get_column_names(key, state_values)
-end
-
-function _get_emulation_store_requirements(sim::Simulation)
-    system_state = get_system_states(get_simulation_state(sim))
-    sim_time = get_steps(sim) * get_step_resolution(get_sequence(sim))
-    reqs = SimulationModelStoreRequirements()
-    for (field, getter) in (
-        (:duals, get_duals_values),
-        (:parameters, get_parameters_values),
-        (:variables, get_variables_values),
-        (:aux_variables, get_aux_variables_values),
-        (:expressions, get_expression_values),
-    )
-        for (key, state_values) in getter(system_state)
-            !should_write_resulting_value(key) && continue
-            num_time_rows = sim_time ÷ get_data_resolution(state_values)
-            columns = _emulation_store_columns(sim, key, state_values)
-            # The store wants (time, columns...).
-            getfield(reqs, field)[key] = Dict(
-                "columns" => columns,
-                "dims" => (num_time_rows, length.(columns)...),
-            )
-        end
-    end
-    return reqs
-end
-
-function _initialize_problem_storage!(
-    sim::Simulation,
-    cache_size_mib::Int = DEFAULT_SIMULATION_STORE_CACHE_SIZE_MiB,
-    min_cache_flush_size_mib::Int = MIN_CACHE_FLUSH_SIZE_MiB,
-)
-    sequence = get_sequence(sim)
-    executions_by_model = sequence.executions_by_model
-    models = get_models(sim)
-    decision_model_store_params = OrderedDict{Symbol, ModelStoreParams}()
-    dm_model_req = Dict{Symbol, SimulationModelStoreRequirements}()
-    rules = CacheFlushRules(;
-        max_size = cache_size_mib * MiB,
-        min_flush_size = trunc(min_cache_flush_size_mib * MiB),
-    )
-    for model in get_decision_models(models)
-        model_name = get_name(model)
-        decision_model_store_params[model_name] = get_store_params(model)
-        num_executions = executions_by_model[model_name]
-        num_rows = num_executions * get_steps(sim)
-        dm_model_req[model_name] = _get_model_store_requirements!(rules, model, num_rows)
-    end
-
-    em = get_emulation_model(models)
-    if isnothing(em)
-        base_params = last(collect(values(decision_model_store_params)))
-        resolution = minimum([v.resolution for v in values(decision_model_store_params)])
-        emulation_model_store_params = OrderedDict(
-            :Emulator => ModelStoreParams(
-                get_step_resolution(sequence) ÷ resolution, # Num Executions
-                resolution, # Horizon
-                resolution, # Interval
-                resolution, # Resolution
-                get_global_normalization_constant(base_params),
-                get_system_uuid(base_params),
-            ),
-        )
-    else
-        emulation_model_store_params =
-            OrderedDict(Symbol(get_name(em)) => get_store_params(em))
-    end
-
-    em_model_req = _get_emulation_store_requirements(sim)
-
-    simulation_store_params = SimulationStoreParams(
-        get_initial_time(sim),
-        get_step_resolution(sequence),
-        get_steps(sim),
-        decision_model_store_params,
-        emulation_model_store_params,
-    )
-    @debug "initialized problem requirements" simulation_store_params
-    store = get_simulation_store(sim)
-
-    initialize_problem_storage!(
-        store,
-        simulation_store_params,
-        dm_model_req,
-        em_model_req,
-        rules,
-    )
-    return simulation_store_params
 end
 
 function _check_emulator_resolution(models::SimulationModels)
@@ -675,14 +540,6 @@ function _build!(
         _check_steps(sim, problem_initial_times)
     end
 
-    #= SYSTEM-IN-RESULTS: storing the systems in the results is disabled until it is redesigned.
-    if store_systems_in_results
-        # Spawn system serialization (JSON conversion) in parallel with model builds.
-        # Systems are read-only during building, so this is safe.
-        serialization_task = Threads.@spawn _serialize_systems_to_json(sim)
-    end
-    =#
-
     _fill_event_models!(sim)
     _build_decision_models!(sim)
     _build_emulation_model!(sim)
@@ -696,26 +553,6 @@ function _build!(
 
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Describe Outputs" begin
         _describe_simulation_outputs!(sim)
-    end
-
-    TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Initialize Problem Storage" begin
-        open_store(HdfSimulationStore, get_store_dir(sim), "w") do store
-            set_simulation_store!(sim, store)
-            try
-                _initialize_problem_storage!(sim)
-                #= SYSTEM-IN-RESULTS: storing the systems in the results is disabled until it is redesigned.
-                if store_systems_in_results
-                    # Fetch pre-computed JSON from the parallel task and write to HDF5 store.
-                    serialized = fetch(serialization_task)
-                    for (uuid, json_text) in serialized
-                        write_system_json!(store, uuid, json_text)
-                    end
-                end
-                =#
-            finally
-                set_simulation_store!(sim, nothing)
-            end
-        end
     end
 
     if setup_simulation_partitions
@@ -765,8 +602,6 @@ Build the Simulation, problems and the related folder structure.
 
   - `sim::Simulation`: simulation object
   - `recorders::Vector{Symbol} = []`: recorder names to register
-  - `store_systems_in_results::Bool = false`: storing the systems in the results is disabled;
-    `true` raises an error.
   - `console_level = Logging.Error`:
   - `file_level = Logging.Info`:
 """
@@ -775,17 +610,9 @@ function POM.build!(
     recorders = [],
     console_level = Logging.Error,
     file_level = Logging.Info,
-    store_systems_in_results = false,
     partitions::Union{Nothing, SimulationPartitions} = nothing,
     index = nothing,
 )
-    # SYSTEM-IN-RESULTS: storing the systems in the results is disabled until it is redesigned.
-    if store_systems_in_results
-        error(
-            "store_systems_in_results = true is not supported: storing the systems in the " *
-            "results is disabled until it is redesigned.",
-        )
-    end
     TimerOutputs.reset_timer!(BUILD_PROBLEMS_TIMER)
     TimerOutputs.@timeit BUILD_PROBLEMS_TIMER "Build Simulation" begin
         _check_folder(sim)
@@ -956,115 +783,6 @@ function _update_simulation_state!(
 end
 
 """
-Extract the single already-written row `last_row` from a range read of the state-flush
-store. `HdfSimulationStore` reads return exactly one row already (row-indexed HDF5 read);
-`InMemorySimulationStore` reads return every column from `last_row` to the end (its
-`read_outputs` is a tail-range read, not a point read), so the target column must be
-sliced out here. The slice drops the trailing time axis for any rank.
-"""
-function _last_recorded_state_value(::HdfSimulationStore, raw_state_values, ::Int)
-    return raw_state_values
-end
-
-function _last_recorded_state_value(
-    ::InMemorySimulationStore,
-    raw_state_values::DenseAxisArray{T, N},
-    last_row::Int,
-) where {T, N}
-    return raw_state_values[ntuple(_ -> Colon(), Val(N - 1))..., last_row]
-end
-
-function _write_state_to_store!(store::SimulationStore, sim::Simulation)
-    system_state = get_system_states(get_simulation_state(sim))
-    em_store = get_em_data(store)
-    simulation_time = get_current_time(sim)
-    for key in get_dataset_keys(system_state)
-        # The store can never be ahead of the clock while the step loop is writing. (After the
-        # last step it legitimately is: a single-model sequence holds the state through the
-        # end of its interval, so this check does not apply to the trailing flush.)
-        @assert get_last_updated_timestamp(em_store, key) <= simulation_time
-        _write_state_rows!(store, sim, key, get_update_timestamp(system_state, key))
-    end
-    return
-end
-
-# A key coarser than the state grid last updates at its final aligned boundary, so the step
-# loop never reaches the sub-rows of the last window. Carry the held value through the end of
-# the simulation, otherwise those rows stay unwritten and read back as NaN.
-function _write_trailing_state_to_store!(store::SimulationStore, sim::Simulation)
-    sim_state = get_simulation_state(sim)
-    system_state = get_system_states(sim_state)
-    state_resolution = get_system_states_resolution(sim_state)
-    sim_end =
-        get_initial_time(sim) + get_steps(sim) * get_step_resolution(get_sequence(sim))
-    for key in get_dataset_keys(system_state)
-        _write_state_rows!(store, sim, key, sim_end - state_resolution)
-    end
-    return
-end
-
-# The emulator store writes positionally, so state values are put in its column order.
-_select_store_columns(values::DenseAxisArray{Float64, 1}, columns::Tuple) =
-    axes(values)[1] == columns[1] ? values : values[columns[1]]
-_select_store_columns(values::DenseAxisArray{Float64, 2}, columns::Tuple) =
-    axes(values)[1] == columns[1] ? values : values[columns[1], :]
-
-function _write_state_rows!(
-    store::SimulationStore,
-    sim::Simulation,
-    key::OptimizationContainerKey,
-    until::Dates.DateTime,
-)
-    sim_state = get_simulation_state(sim)
-    model_name = get_last_decision_model(sim_state)
-    em_store = get_em_data(store)
-    sim_ini_time = get_initial_time(sim)
-    state_resolution = get_system_states_resolution(sim_state)
-    store_update_time = get_last_updated_timestamp(em_store, key)
-    store_update_time >= until && return
-    # A key's own decision-state resolution can be coarser than the simulation-wide
-    # `state_resolution` (the finest resolution across all models) whenever the key
-    # is unique to a coarser-resolution model. `_update_timestamp` walks the
-    # simulation-wide grid, so it must be floored onto the key's own grid (a
-    # zero-order hold) before reading `decision_states`, whose dataset only has
-    # entries at its native resolution.
-    decision_dataset = get_dataset(get_decision_states(sim_state), key)
-    decision_resolution = get_data_resolution(decision_dataset)
-    window_start = first(decision_dataset.timestamps)
-    store_columns =
-        _emulation_store_columns(sim, key, get_dataset(get_system_states(sim_state), key))
-    _update_timestamp = max(store_update_time + state_resolution, sim_ini_time)
-    while _update_timestamp <= until
-        aligned_timestamp =
-            sim_ini_time +
-            ((_update_timestamp - sim_ini_time) ÷ decision_resolution) *
-            decision_resolution
-        last_row = get_last_recorded_row(em_store, key)
-        if aligned_timestamp < window_start && iszero(last_row)
-            # Every solve so far failed under `allow_fails`, so no value exists to hold.
-            state_values =
-                DenseAxisArray(fill(NaN, length.(store_columns)), store_columns...)
-        elseif aligned_timestamp < window_start
-            # The owning model has already rebuilt for its next window (single-shot
-            # models with no rolling overlap between executions) before this
-            # straggling sub-tick could be flushed. The held value hasn't changed
-            # since the last row actually written to the store, so reuse it instead
-            # of `decision_states`, whose window no longer covers `aligned_timestamp`.
-            raw_state_values = read_result(DenseAxisArray, store, model_name, key, last_row)
-            state_values = _last_recorded_state_value(store, raw_state_values, last_row)
-        else
-            state_values = _select_store_columns(
-                get_decision_state_value(sim_state, key, aligned_timestamp),
-                store_columns,
-            )
-        end
-        write_result!(store, model_name, key, last_row + 1, _update_timestamp, state_values)
-        _update_timestamp += state_resolution
-    end
-    return
-end
-
-"""
 Default problem update function for most problems with no customization
 """
 function update_model!(model::IOM.AbstractOptimizationModel, sim::Simulation)
@@ -1121,47 +839,26 @@ function _release_solved_model!(
     return
 end
 
-# The in-memory store does not persist from build, so its storage is created here;
-# the HDF store already exists and only takes updated cache rules.
-function _prepare_execution_store!(
-    sim::Simulation,
-    ::InMemorySimulationStore,
-    cache_size_mib,
-    min_cache_flush_size_mib,
+# Solves `model` for the execution that starts at `start_time`. `solve!(model)` also builds and
+# writes the model, which the simulation does itself.
+function _solve_simulation_model!(
+    model::IOM.AbstractOptimizationModel,
+    start_time::Dates.DateTime,
 )
-    _initialize_problem_storage!(
-        sim,
-        something(cache_size_mib, DEFAULT_SIMULATION_STORE_CACHE_SIZE_MiB),
-        something(min_cache_flush_size_mib, MIN_CACHE_FLUSH_SIZE_MiB),
-    )
-    return
-end
-
-function _prepare_execution_store!(
-    ::Simulation,
-    store::HdfSimulationStore,
-    cache_size_mib,
-    min_cache_flush_size_mib,
-)
-    rules = CacheFlushRules(;
-        max_size = something(cache_size_mib, DEFAULT_SIMULATION_STORE_CACHE_SIZE_MiB) * MiB,
-        min_flush_size = trunc(
-            something(min_cache_flush_size_mib, MIN_CACHE_FLUSH_SIZE_MiB) * MiB,
-        ),
-    )
-    set_cache_flush_rules!(store, rules)
-    return
+    solve_model!(model)
+    IS.@assert_op get_current_time(model) == start_time
+    # A solve that fails under `allow_fails` uses up its execution too.
+    advance_execution_count!(model)
+    wait_for_serialization!(model)
+    return get_run_status(model)
 end
 
 function _execute!(
     sim::Simulation,
     w::IS.OutputsWriter;
-    cache_size_mib::Union{Nothing, Int} = nothing,
-    min_cache_flush_size_mib::Union{Nothing, Int} = nothing,
-    exports = nothing,
-    enable_progress_bar = progress_meter_enabled(),
-    disable_timer_outputs = false,
-    results_channel = nothing,
+    enable_progress_bar,
+    disable_timer_outputs,
+    results_channel,
 )
     @assert !isnothing(sim.internal)
 
@@ -1169,23 +866,13 @@ function _execute!(
     execution_order = get_execution_order(sim)
     steps = get_steps(sim)
     num_executions = steps * length(execution_order)
-    store = get_simulation_store(sim)
-    _prepare_execution_store!(sim, store, cache_size_mib, min_cache_flush_size_mib)
     _release_waiting_models!(sim)
-    store_params = get_params(store)
-    if !isnothing(exports)
-        exports = _as_results_export(exports, store_params)
-        if isnothing(exports.path)
-            exports.path = get_results_dir(sim)
-        end
-    end
     sequence = get_sequence(sim)
     models = get_models(sim)
     descriptions = _outputs_descriptions(sim)
 
     prog_bar = ProgressMeter.Progress(num_executions; enabled = enable_progress_bar)
     disable_timer_outputs && TimerOutputs.disable_timer!(RUN_SIMULATION_TIMER)
-    store = get_simulation_store(sim)
     for step in 1:steps
         IS.@record :simulation_status SimulationStepEvent(
             IOM.get_current_time(sim),
@@ -1247,7 +934,7 @@ function _execute!(
                     end
 
                     TimerOutputs.@timeit RUN_SIMULATION_TIMER "Solve $(model_name)" begin
-                        status = solve!(step, model, current_time, store; exports = exports)
+                        status = _solve_simulation_model!(model, current_time)
                     end # Run problem Timer
 
                     TimerOutputs.@timeit RUN_SIMULATION_TIMER "Write Outputs $(model_name)" begin
@@ -1266,7 +953,6 @@ function _execute!(
                             _update_simulation_state!(sim, model, outputs)
                             if model_number == execution_order[end]
                                 _update_system_state!(sim, model, outputs)
-                                _write_state_to_store!(store, sim)
                                 # Called last so the state update is written AFTER the
                                 # models run.
                                 apply_simulation_events!(sim)
@@ -1327,7 +1013,6 @@ function _execute!(
             "done",
         )
     end # Steps for loop
-    _write_trailing_state_to_store!(store, sim)
     return
 end
 
@@ -1350,9 +1035,13 @@ Solves the simulation model for sequential Simulations.
 # Arguments
 
   - `sim::Simulation=sim`: simulation object created by Simulation()
+  - `enable_progress_bar`: `true` shows a progress bar; the default shows it when standard
+    error is a terminal
+  - `disable_timer_outputs::Bool = false`: `true` turns off the timers of the run
+  - `results_channel = nothing`: channel that receives a `SimulationIntermediateResult` after
+    each solve
 
-The optional keyword argument `exports` controls exporting of results to CSV files as
-the simulation runs.
+The run writes its outputs to the folder that [`get_outputs_folder`](@ref) returns.
 
 A model built with `release_model = true` frees its JuMP model and solver copy once the
 simulation no longer needs them, to lower the simulation's peak memory:
@@ -1362,29 +1051,24 @@ simulation no longer needs them, to lower the simulation's peak memory:
   - with `rebuild_model = false`, the model is released after its last solve.
 
 A model's last solve also frees its parameter and initial condition values and its time
-series cache. Its results stay in the simulation store, but the model itself cannot be
+series cache. Its outputs stay in the outputs file, but the model itself cannot be
 inspected after the simulation: reading its JuMP model raises an error.
 
 # Example
 ```julia
-sim = Simulation("Test", 7, problems, "/Users/folder")
-execute!(sim::Simulation; kwargs...)
+build!(sim)
+execute!(sim; enable_progress_bar = true)
 ```
 """
-function execute!(sim::Simulation; kwargs...)
+function execute!(
+    sim::Simulation;
+    enable_progress_bar = progress_meter_enabled(),
+    disable_timer_outputs = false,
+    results_channel = nothing,
+)
     file_mode = "a"
     logger = configure_logging(sim.internal, file_mode)
     register_recorders!(sim.internal, file_mode)
-
-    # Undocumented option for test & dev only.
-    in_memory = get(kwargs, :in_memory, false)
-    if in_memory
-        store_type = InMemorySimulationStore
-        file_mode = "w"
-    else
-        store_type = HdfSimulationStore
-        file_mode = "rw"
-    end
 
     sim_build_status = get_simulation_build_status(sim)
     sim_run_status = get_simulation_status(sim)
@@ -1396,23 +1080,21 @@ function execute!(sim::Simulation; kwargs...)
     end
     try
         Logging.with_logger(logger) do
-            open_store(store_type, get_store_dir(sim), file_mode) do store
-                set_simulation_store!(sim, store)
-                try
-                    TimerOutputs.reset_timer!(RUN_SIMULATION_TIMER)
-                    TimerOutputs.@timeit RUN_SIMULATION_TIMER "Execute Simulation" begin
-                        _execute_with_outputs!(
-                            sim;
-                            [k => v for (k, v) in kwargs if k != :in_memory]...,
-                        )
-                    end
-                    @info ("\n$(RUN_SIMULATION_TIMER)\n")
-                    set_simulation_status!(sim, RunStatus.SUCCESSFULLY_FINALIZED)
-                    log_cache_hit_percentages(store)
-                catch e
-                    set_simulation_status!(sim, RunStatus.FAILED)
-                    @error "simulation failed" exception = (e, catch_backtrace())
+            try
+                TimerOutputs.reset_timer!(RUN_SIMULATION_TIMER)
+                TimerOutputs.@timeit RUN_SIMULATION_TIMER "Execute Simulation" begin
+                    _execute_with_outputs!(
+                        sim;
+                        enable_progress_bar = enable_progress_bar,
+                        disable_timer_outputs = disable_timer_outputs,
+                        results_channel = results_channel,
+                    )
                 end
+                @info ("\n$(RUN_SIMULATION_TIMER)\n")
+                set_simulation_status!(sim, RunStatus.SUCCESSFULLY_FINALIZED)
+            catch e
+                set_simulation_status!(sim, RunStatus.FAILED)
+                @error "simulation failed" exception = (e, catch_backtrace())
             end
         end
     finally
@@ -1421,11 +1103,6 @@ function execute!(sim::Simulation; kwargs...)
         close(logger)
     end
 
-    if !in_memory && get_simulation_status(sim) == RunStatus.SUCCESSFULLY_FINALIZED
-        IS.compute_file_hash(get_store_dir(sim), HDF_FILENAME)
-    end
-
-    serialize_status(sim)
     return get_simulation_status(sim)
 end
 
@@ -1435,66 +1112,6 @@ function _empty_problem_caches!(sim::Simulation)
         empty_time_series_cache!(model)
     end
     return
-end
-
-#= SYSTEM-IN-RESULTS: storing the systems in the results is disabled until it is redesigned.
-function _serialize_systems_to_json(sim::Simulation)
-    simulation_models = get_models(sim)
-    results = Dict{String, String}()
-    @debug Threads.threadid() "Serializing systems to JSON in parallel with model building"
-    for model in get_all_models(simulation_models)
-        sys = get_system(model)
-        get!(results, string(get_system_uuid(sys))) do
-            _system_document_json(sys)
-        end
-    end
-    return results
-end
-
-# Interim encoding until the System bundle written beside each model's outputs replaces the
-# in-store copy. Like the store's earlier copy, it holds the components without time series.
-function _system_document_json(sys::PSY.System)
-    rows = PSY.read_export_store_rows(sys)
-    no_time_series = PSY.ExportStoreRows(
-        rows.supplemental_attribute_associations,
-        0,
-        empty(rows.time_series_associations),
-    )
-    doc = PSY.to_openapi(sys; store_rows = no_time_series)
-    return JSON.json(PSY.PC.document_tree(doc))
-end
-=#
-
-function serialize_status(sim::Simulation)
-    serialize_status(get_simulation_status(sim), get_results_dir(sim))
-end
-
-_status_file_path(results_dir::AbstractString) = joinpath(results_dir, "status.json")
-
-function serialize_status(status::RunStatus.Value, results_dir::AbstractString)
-    data = Dict("run_status" => string(status))
-    open(_status_file_path(results_dir), "w") do io
-        JSON.json(io, data)
-    end
-
-    return
-end
-
-function deserialize_status(sim::Simulation)
-    return deserialize_status(get_results_dir(sim))
-end
-
-function deserialize_status(results_path::AbstractString)
-    filename = _status_file_path(results_path)
-    if !isfile(filename)
-        error("run status file $filename does not exist")
-    end
-
-    data = open(filename, "r") do io
-        JSON.parse(io)
-    end
-
-    return get_enum_value(RunStatus.Value, data["run_status"])
 end
 
 # The next two structs allow a parent process to monitor the simulation progress.

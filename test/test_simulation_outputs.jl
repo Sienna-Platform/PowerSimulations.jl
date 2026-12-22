@@ -213,59 +213,6 @@ _written(n) = fill(IS.PartStatus.WRITTEN, n)
     @test PA.read_output_table(em, "optimizer_stats").execution == collect(1:24)
 end
 
-function _test_same_frame(new_df, old_df)
-    columns = setdiff(names(new_df), ["DateTime"])
-    @test issubset(columns, names(old_df))
-    @test new_df.DateTime == old_df.DateTime
-    @test isapprox(
-        Matrix{Float64}(new_df[!, columns]),
-        Matrix{Float64}(old_df[!, columns]);
-        atol = 1e-9,
-    )
-end
-
-@testset "The outputs file matches the store" begin
-    sim = _uc_ed_em_simulation(mktempdir())
-    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
-    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
-    s = PA.load_simulation_outputs(get_outputs_folder(sim))
-    store = SimulationResults(sim)
-    readers = (
-        (PA.VariableName, read_variable), (PA.AuxVariableName, read_aux_variable),
-        (PA.ParameterName, read_parameter), (PA.ExpressionName, read_expression),
-        (PA.DualName, read_dual),
-    )
-    for name in ("UC", "ED"), (T, read_store) in readers
-        o = PA.get_model_outputs(s, name)
-        old = get_decision_problem_results(store, name)
-        for dataset in PA.list_dataset_names(o, T)
-            new_frames = PA.read_executions(o, T(dataset); table_format = TableFormat.WIDE)
-            old_frames = read_store(old, dataset; table_format = TableFormat.WIDE)
-            @test collect(keys(new_frames)) == collect(keys(old_frames))
-            for (t, new_df) in new_frames
-                _test_same_frame(new_df, old_frames[t])
-            end
-        end
-        @test isapprox(
-            PA.read_output_table(o, "optimizer_stats").objective_value,
-            read_optimizer_stats(old).objective_value,
-        )
-    end
-    em_new = PA.get_model_outputs(s, "EM")
-    em_old = get_emulation_problem_results(store)
-    for (T, read_store) in (
-        (PA.VariableName, read_realized_variable),
-        (PA.ParameterName, read_realized_parameter),
-    )
-        for dataset in PA.list_dataset_names(em_new, T)
-            _test_same_frame(
-                PA.read_realized(em_new, T(dataset); table_format = TableFormat.WIDE),
-                read_store(em_old, dataset; table_format = TableFormat.WIDE),
-            )
-        end
-    end
-end
-
 # Window 1 of every load forecast is multiplied by `factor`; window 2 keeps its values.
 function _scale_first_load_window!(sys, factor)
     name = "max_active_power"

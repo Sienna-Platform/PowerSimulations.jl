@@ -191,8 +191,6 @@ include("core/abstract_simulation_store.jl")
 include("core/cache_utils.jl")
 include("initial_conditions/initial_condition_chronologies.jl")
 include("simulation/simulation_store_requirements.jl")
-include("operation/decision_model.jl")
-include("operation/emulation_model.jl")
 
 include("initial_conditions/update_initial_conditions.jl")
 

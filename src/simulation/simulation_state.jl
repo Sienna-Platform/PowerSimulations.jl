@@ -1,6 +1,5 @@
 struct SimulationState
     current_time::Base.RefValue{Dates.DateTime}
-    last_decision_model::Base.RefValue{Symbol}
     allow_different_components::Base.RefValue{Bool}
     decision_states::DatasetContainer{InMemoryDataset}
     system_states::DatasetContainer{InMemoryDataset}
@@ -13,7 +12,6 @@ end
 function SimulationState()
     return SimulationState(
         Ref(UNSET_INI_TIME),
-        Ref(:None),
         Ref(false),
         DatasetContainer{InMemoryDataset}(),
         DatasetContainer{InMemoryDataset}(),
@@ -23,29 +21,14 @@ function SimulationState()
 end
 
 IOM.get_current_time(s::SimulationState) = s.current_time[]
-get_last_decision_model(s::SimulationState) = s.last_decision_model[]
 get_allow_different_components(s::SimulationState) = s.allow_different_components[]
 get_decision_states(s::SimulationState) = s.decision_states
 get_system_states(s::SimulationState) = s.system_states
 _in_system_states(s::SimulationState, model_name::Symbol) =
     model_name in s.system_state_models
 
-# Not to be used in hot loops
-function get_system_states_resolution(s::SimulationState)
-    system_state = get_system_states(s)
-    # All the system states have the same resolution
-    return get_data_resolution(
-        get_dataset(system_state, first(get_dataset_keys(system_state))),
-    )
-end
-
 function set_current_time!(s::SimulationState, val::Dates.DateTime)
     s.current_time[] = val
-    return
-end
-
-function set_last_decision_model!(s::SimulationState, val::Symbol)
-    s.last_decision_model[] = val
     return
 end
 
@@ -332,7 +315,6 @@ function initialize_simulation_state!(
         params,
         columns,
     )
-    set_last_decision_model!(sim_state, get_name(last(get_decision_models(models))))
     em = get_emulation_model(models)
     _initialize_system_states!(sim_state, em, simulation_initial_time, params, columns)
     return

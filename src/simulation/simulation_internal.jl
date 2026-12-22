@@ -1,11 +1,9 @@
 mutable struct SimulationInternal
     sim_files_dir::String
     partitions::Union{Nothing, SimulationPartitions}
-    store_dir::String
     logs_dir::String
     models_dir::String
     recorder_dir::String
-    results_dir::String
     partitions_dir::String
     outputs_dir::String
     outputs_descriptions::OrderedDict{Symbol, IOM.ModelOutputsDescription}
@@ -14,12 +12,9 @@ mutable struct SimulationInternal
     status::RunStatus.Value
     build_status::SimulationBuildStatus.Value
     simulation_state::SimulationState
-    store::Union{Nothing, SimulationStore}
     recorders::Vector{Symbol}
     console_level::Base.CoreLogging.LogLevel
     file_level::Base.CoreLogging.LogLevel
-    cache_size_mib::Int
-    min_cache_flush_size_mib::Int
     rng::AbstractRNG
 end
 
@@ -32,8 +27,6 @@ function SimulationInternal(
     console_level::Logging.LogLevel,
     file_level::Logging.LogLevel;
     partitions::Union{Nothing, SimulationPartitions} = nothing,
-    cache_size_mib = 1024,
-    min_cache_flush_size_mib = MIN_CACHE_FLUSH_SIZE_MiB,
 )
     count_dict = OrderedDict{Int, OrderedDict{Int, Int}}()
 
@@ -54,11 +47,9 @@ function SimulationInternal(
     end
 
     sim_files_dir = joinpath(simulation_dir, "simulation_files")
-    store_dir = joinpath(simulation_dir, STORE_DIR)
     logs_dir = joinpath(simulation_dir, "logs")
     models_dir = joinpath(simulation_dir, "problems")
     recorder_dir = joinpath(simulation_dir, "recorder")
-    results_dir = joinpath(simulation_dir, RESULTS_DIR)
     partitions_dir = joinpath(simulation_dir, "simulation_partitions")
     outputs_dir = joinpath(simulation_dir, OUTPUTS_DIR)
 
@@ -68,11 +59,9 @@ function SimulationInternal(
     return SimulationInternal(
         sim_files_dir,
         partitions,
-        store_dir,
         logs_dir,
         models_dir,
         recorder_dir,
-        results_dir,
         partitions_dir,
         outputs_dir,
         OrderedDict{Symbol, IOM.ModelOutputsDescription}(),
@@ -81,22 +70,24 @@ function SimulationInternal(
         RunStatus.NOT_READY,
         SimulationBuildStatus.EMPTY,
         SimulationState(),
-        nothing,
         collect(unique_recorders),
         console_level,
         file_level,
-        cache_size_mib,
-        min_cache_flush_size_mib,
         Random.Xoshiro(IS.get_random_seed()),
     )
 end
 
 function make_dirs(internal::SimulationInternal)
     mkdir(dirname(internal.sim_files_dir))
-    for field in
-        (:sim_files_dir, :store_dir, :logs_dir, :models_dir, :recorder_dir, :results_dir)
-        mkdir(getproperty(internal, field))
+    for dir in (
+        internal.sim_files_dir,
+        internal.logs_dir,
+        internal.models_dir,
+        internal.recorder_dir,
+    )
+        mkdir(dir)
     end
+    return
 end
 
 function _get_output_dir_name(simulation_folder, name)
