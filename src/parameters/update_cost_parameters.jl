@@ -339,7 +339,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _update_scalar_cost_values!(param, raw_values, parameter_array, name)
     return
@@ -401,7 +402,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
@@ -450,7 +452,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
@@ -510,7 +513,8 @@ function _update_reserve_offer_values!(
             device,
             service_name,
             initial_forecast_time,
-            horizon,
+            horizon;
+            interval = get_interval(get_settings(model)),
         )
         _validate_reserve_offer_curves(param, sense, device, raw_values)
         # `set_service_bid!` stores every reserve offer in natural units.
@@ -660,7 +664,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _update_fuel_cost_values!(raw_values, parameter_array, name)
     return

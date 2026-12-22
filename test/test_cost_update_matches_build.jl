@@ -458,6 +458,32 @@ end
     end
 end
 
+@testset "Offer update reads the series at the model's interval" begin
+    first_curve = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    later_curve = PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0])
+    other_curve = PiecewiseStepData([0.0, 120.0, 170.0], [40.0, 50.0])
+    sys = _two_window_offer_system(first_curve, later_curve)
+    start = first(PSY.get_forecast_initial_times(sys))
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
+    data = OrderedDict(
+        t => fill(other_curve, horizon_count) for
+        t in (start, start + Hour(12), start + Hour(24)))
+    unit = get_component(ThermalStandard, sys, "Park City")
+    add_time_series!(
+        sys,
+        unit,
+        Deterministic(; name = "two_window_offer", data = data,
+            resolution = resolution, interval = Hour(12)),
+    )
+    model = _no_min_model(sys)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    slopes = PSI.get_parameter_array(
+        PSI.get_optimization_container(model),
+        POM.IncrementalPiecewiseLinearSlopeParameter, ThermalStandard)
+    @test slopes["Park City", :, 1].data == [15.0, 30.0]
+end
+
 # A built model whose demand curve reserve moves to `later_curve` in the second window.
 function _two_window_ordc_model(later_curve)
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
