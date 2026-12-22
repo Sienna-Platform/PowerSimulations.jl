@@ -144,17 +144,6 @@ _objective_values(res::OptimizationProblemOutputs) =
 _objective_values(res::PA.LoadedOutputs) =
     PA.read_output_table(res, "optimizer_stats")[!, "objective_value"]
 
-_test_breakpoints(::OptimizationProblemOutputs, actual, expected) =
-    @test all(isapprox.(actual, expected))
-
-# The outputs file labels breakpoints as system base but stores the offer curve's own MW
-# values, so PowerAnalytics scales them by the base power.
-function _test_breakpoints(res::PA.LoadedOutputs, actual, expected)
-    @test_broken all(isapprox.(actual, expected))
-    @test all(isapprox.(actual ./ PA.get_base_power(res), expected))
-    return
-end
-
 function _read_one_value(res, var_name, gentype, unit_name)
     df = @chain begin
         vcat(values(read_variable_dict(res, var_name, gentype))...)
@@ -384,7 +373,7 @@ function run_mbc_sim(
                 # actual may be longer than expected due to padding (see _unwrap_for_param)
                 @test length(actual_bp) >= length(expected_bp)
                 @test length(actual_sl) >= length(expected_sl)
-                _test_breakpoints(res, actual_bp[1:length(expected_bp)], expected_bp)
+                @test all(isapprox.(actual_bp[1:length(expected_bp)], expected_bp))
                 @test all(isapprox.(actual_sl[1:length(expected_sl)], expected_sl))
             end
         end

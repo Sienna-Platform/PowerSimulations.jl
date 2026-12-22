@@ -224,7 +224,7 @@ function run_iec_sim(sys::System, comp_name::String, ::Type{T};
                     # actual may be longer than expected due to padding (see _unwrap_for_param)
                     @test length(actual_bp) >= length(expected_bp)
                     @test length(actual_sl) >= length(expected_sl)
-                    _test_breakpoints(res, actual_bp[1:length(expected_bp)], expected_bp)
+                    @test all(isapprox.(actual_bp[1:length(expected_bp)], expected_bp))
                     @test all(isapprox.(actual_sl[1:length(expected_sl)], expected_sl))
                 end
             end
