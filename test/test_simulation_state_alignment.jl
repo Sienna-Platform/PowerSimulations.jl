@@ -84,7 +84,7 @@ end
             1, 2, 2 * resolution, 2 * resolution, 100.0, IS.make_uuid())
         PSI.update_decision_state!(state, key, store_data, ts, params, :M)
         @test PSI.get_decision_state_value(state, key)["gen", :].data ==
-              [6.0, 7.0, 8.0, 9.0]
+              [5.0, 6.0, 7.0, 8.0]
     end
 end
 
@@ -102,8 +102,7 @@ end
         hour = Millisecond(Hour(1))
         params = PSI.ModelStoreParams(1, 2, hour, hour, 100.0, IS.make_uuid())
         PSI.update_decision_state!(state, key, store_data, ts, params, :M)
-        values = PSI.get_decision_state_value(state, key)
-        @test values["gen", 1] == 3 * 12
-        @test values["gen", 13] == 4 * 12
+        # A row holds the count at its end, so the last row of an hour is 12 times its count.
+        @test PSI.get_decision_state_value(state, key)["gen", :].data == collect(25.0:48.0)
     end
 end

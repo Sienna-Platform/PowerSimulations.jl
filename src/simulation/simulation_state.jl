@@ -736,21 +736,20 @@ function update_decision_state!(
     set_update_timestamp!(state_data, simulation_time)
 
     column_names = axes(store_data)[1]
-    # The value counts steps of the state, as the first row does.
+    # A row holds the count of state steps at its end, so the first row leaves out the
+    # other rows of its model step.
     for t in result_time_index
         state_range = state_data_index:(state_data_index + offset)
         @assert_op state_range[end] <= get_num_rows(state_data)
         for name in column_names, i in state_range
-            if t == 1 && i == 1
-                state_data.values[name, i] = store_data[name, t] * resolution_ratio
-            else
-                state_data.values[name, i] =
-                    if store_data[name, t] > 0
-                        state_data.values[name, i - 1] + 1.0
-                    else
-                        0
-                    end
-            end
+            state_data.values[name, i] =
+                if store_data[name, t] <= 0
+                    0.0
+                elseif i == 1
+                    store_data[name, t] * resolution_ratio - offset
+                else
+                    state_data.values[name, i - 1] + 1.0
+                end
         end
         set_last_recorded_row!(state_data, state_range[end])
         state_data_index += resolution_ratio
