@@ -19,11 +19,11 @@ POM.get_default_attributes(::Type{PowerLoad}, ::Type{UnionColumnsProbe}) =
 
 function _fill_probe_parameters!(
     container::IOM.OptimizationContainer,
-    model::IOM.DeviceModel{PowerLoad, UnionColumnsProbe},
+    model::POM.DeviceModel{PowerLoad, UnionColumnsProbe},
 )
-    for T in IOM.get_attribute(model, "parameters")
+    for T in POM.get_attribute(model, "parameters")
         parameter = IOM.get_parameter(container, IOM.ParameterKey{T, PowerLoad}(""))
-        fill!(IOM.get_parameter_array(parameter), IOM.get_attribute(model, "value"))
+        fill!(IOM.get_parameter_array(parameter), POM.get_attribute(model, "value"))
         fill!(IOM.get_multiplier_array(parameter), 1.0)
     end
     return
@@ -33,22 +33,22 @@ function POM.construct_device!(
     container::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
-    model::IOM.DeviceModel{PowerLoad, UnionColumnsProbe},
+    model::POM.DeviceModel{PowerLoad, UnionColumnsProbe},
     ::POM.NetworkModel,
 )
-    segments = IOM.get_attribute(model, "segments")
+    segments = POM.get_attribute(model, "segments")
     if isempty(segments)
         inner_axes = ()
     else
         inner_axes = (segments,)
     end
-    for T in IOM.get_attribute(model, "parameters")
+    for T in POM.get_attribute(model, "parameters")
         IOM.add_param_container_shared_axes!(
             container,
             IOM.ParameterKey{T, PowerLoad}(""),
             IOM.NoAttributes(),
             Float64,
-            IOM.get_attribute(model, "columns"),
+            POM.get_attribute(model, "columns"),
             inner_axes...,
             IOM.get_time_steps(container),
         )
@@ -61,7 +61,7 @@ POM.construct_device!(
     ::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ModelConstructStage,
-    ::IOM.DeviceModel{PowerLoad, UnionColumnsProbe},
+    ::POM.DeviceModel{PowerLoad, UnionColumnsProbe},
     ::POM.NetworkModel,
 ) = nothing
 
@@ -72,7 +72,7 @@ function IOM.update_container_parameter_values!(
     ::IOM.DatasetContainer{IOM.InMemoryDataset},
 )
     template = IOM.get_template(model)
-    _fill_probe_parameters!(container, IOM.get_device_models(template)[:PowerLoad])
+    _fill_probe_parameters!(container, POM.get_device_models(template)[:PowerLoad])
     return
 end
 

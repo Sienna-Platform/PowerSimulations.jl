@@ -383,7 +383,7 @@ function handle_variable_cost_parameter(
     container = get_optimization_container(model)
     ts_name = _cost_ts_name(param, component, op_cost)
     power_units = IS.get_power_units(offer_curve)
-    formulation = IOM.get_formulation(get_model(get_template(model), typeof(component)))
+    formulation = POM.get_formulation(get_model(get_template(model), typeof(component)))
     raw_values = get_time_series_values!(
         ts_type,
         model,
@@ -562,7 +562,7 @@ function handle_variable_cost_parameter(
         "no current formulation sets uses_compact_power=true for FuelCostParameter.",
     )
     device_model = get_model(get_template(model), typeof(component))
-    ts_name = IOM.get_time_series_names(device_model)[FuelCostParameter]
+    ts_name = POM.get_time_series_names(device_model)[FuelCostParameter]
     raw_values = get_time_series_values!(
         ts_type,
         model,
@@ -639,7 +639,7 @@ keeps the build's `dt` scaling, must-run skips and no-load terms.
 function rewrite_variant_costs!(model::IOM.AbstractOptimizationModel)
     container = get_optimization_container(model)
     system = get_system(model)
-    for device_model in values(IOM.get_device_models(get_template(model)))
+    for device_model in values(POM.get_device_models(get_template(model)))
         _rewrite_variant_costs!(container, device_model, system)
     end
     return

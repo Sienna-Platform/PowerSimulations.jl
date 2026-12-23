@@ -52,7 +52,7 @@ function POM.construct_device!(
     container::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
-    ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
+    ::POM.DeviceModel{PowerLoad, InitialTimeProbe},
     ::POM.NetworkModel{CopperPlateNetwork},
 )
     push!(PROBED_INITIAL_TIMES, IOM.get_initial_time(container))
@@ -62,7 +62,7 @@ POM.construct_device!(
     ::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ModelConstructStage,
-    ::IOM.DeviceModel{PowerLoad, InitialTimeProbe},
+    ::POM.DeviceModel{PowerLoad, InitialTimeProbe},
     ::POM.NetworkModel{CopperPlateNetwork},
 ) = nothing
 

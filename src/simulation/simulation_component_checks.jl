@@ -146,7 +146,7 @@ const FEEDFORWARD_SOURCES_KEY = "feedforward_sources"
 # position `index` of `device_model`. `left_out` holds the components outside those
 # writers.
 struct _FeedforwardRestriction
-    device_model::IOM.DeviceModel
+    device_model::POM.DeviceModel
     index::Int
     original::AbstractAffectFeedforward
     left_out::Set{String}
@@ -180,7 +180,7 @@ function _restore_feedforwards!(model::Union{DecisionModel, EmulationModel})
     ext = IOM.get_internal(model).ext
     haskey(ext, FEEDFORWARD_SOURCES_KEY) || return
     for restriction in pop!(ext, FEEDFORWARD_SOURCES_KEY)::Vector{_FeedforwardRestriction}
-        IOM.get_feedforwards(restriction.device_model)[restriction.index] =
+        POM.get_feedforwards(restriction.device_model)[restriction.index] =
             restriction.original
     end
     return
@@ -201,7 +201,7 @@ function _restrict_feedforwards!(
     IOM.get_internal(model).ext[FEEDFORWARD_SOURCES_KEY] = restrictions
     sys = get_system(model)
     for device_model in _template_device_models(model)
-        feedforwards = IOM.get_feedforwards(device_model)
+        feedforwards = POM.get_feedforwards(device_model)
         isempty(feedforwards) && continue
         devices = collect(IOM.get_available_components(device_model, sys))
         for (ix, ff) in enumerate(feedforwards)
@@ -336,7 +336,7 @@ function _parameter_source_remedy(
         POM.get_optimization_container_key(ff) == source_key &&
         POM.get_default_parameter_type(ff, component_type) === parameter_type for
         device_model in _template_device_models(model) for
-        ff in IOM.get_feedforwards(device_model)
+        ff in POM.get_feedforwards(device_model)
     )
     restrictable || return remedy
     return "$remedy If the models are meant to hold different components, \

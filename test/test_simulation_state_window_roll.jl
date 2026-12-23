@@ -24,14 +24,14 @@ _probe_timestamp(value::Float64) =
 
 function _fill_window_roll_probe!(
     container::IOM.OptimizationContainer,
-    model::IOM.DeviceModel{PowerLoad, WindowRollProbe},
+    model::POM.DeviceModel{PowerLoad, WindowRollProbe},
     window_start::DateTime,
 )
     parameter = IOM.get_parameter(container, WINDOW_ROLL_KEY)
     values = IOM.get_parameter_array(parameter)
     resolution = IOM.get_resolution(container)
-    writer = IOM.get_attribute(model, "writer")
-    for t in IOM.get_time_steps(container), name in IOM.get_attribute(model, "columns")
+    writer = POM.get_attribute(model, "writer")
+    for t in IOM.get_time_steps(container), name in POM.get_attribute(model, "columns")
         values[name, t] = _probe_value(writer, window_start + (t - 1) * resolution)
     end
     fill!(IOM.get_multiplier_array(parameter), 1.0)
@@ -42,7 +42,7 @@ function POM.construct_device!(
     container::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
-    model::IOM.DeviceModel{PowerLoad, WindowRollProbe},
+    model::POM.DeviceModel{PowerLoad, WindowRollProbe},
     ::POM.NetworkModel,
 )
     IOM.add_param_container_shared_axes!(
@@ -50,7 +50,7 @@ function POM.construct_device!(
         WINDOW_ROLL_KEY,
         IOM.NoAttributes(),
         Float64,
-        IOM.get_attribute(model, "columns"),
+        POM.get_attribute(model, "columns"),
         IOM.get_time_steps(container),
     )
     _fill_window_roll_probe!(container, model, IOM.get_initial_time(container))
@@ -61,7 +61,7 @@ POM.construct_device!(
     ::IOM.OptimizationContainer,
     ::PSY.System,
     ::IOM.ModelConstructStage,
-    ::IOM.DeviceModel{PowerLoad, WindowRollProbe},
+    ::POM.DeviceModel{PowerLoad, WindowRollProbe},
     ::POM.NetworkModel,
 ) = nothing
 
@@ -95,7 +95,7 @@ function IOM.update_container_parameter_values!(
         WINDOW_ROLL_SNAPSHOTS,
         _window_roll_snapshot(window_start, IOM.get_horizon(model)),
     )
-    device_model = IOM.get_device_models(IOM.get_template(model))[:PowerLoad]
+    device_model = POM.get_device_models(IOM.get_template(model))[:PowerLoad]
     _fill_window_roll_probe!(container, device_model, window_start)
     return
 end
