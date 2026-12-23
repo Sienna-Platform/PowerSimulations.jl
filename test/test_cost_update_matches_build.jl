@@ -21,6 +21,7 @@ const _PWL_WIDTH_ROWS = (
     PiecewiseLinearBlockIncrementalWidthConstraint,
     PiecewiseLinearBlockDecrementalWidthConstraint,
     PiecewiseLinearBlockCostCurveWidthConstraint,
+    ReserveOfferBlockWidthConstraint,
 )
 
 _named_terms(expr::JuMP.GenericQuadExpr) = _named_terms(expr.aff)
@@ -91,6 +92,11 @@ function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T
         r_up = PSI.get_constraint(c_up, C, T)
         r_fr = PSI.get_constraint(c_fr, C, T)
         for key in eachindex(r_fr)
+            # A model that kept an older window's curve can lack a block of the new one.
+            if !haskey(r_up.data, key)
+                push!(out, "$(C)[$(key)]: missing in the updated model")
+                continue
+            end
             append!(
                 out,
                 _term_mismatches(
@@ -168,6 +174,61 @@ function _plain_dispatch_model(sys; initial_time)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     return DecisionModel(template, sys; name = "ED", store_variable_names = true,
         optimizer = HiGHS_optimizer, initial_time = initial_time)
+end
+
+# Each thermal unit in `reserve` offers 2 blocks in the first window and, by default, 3 dearer
+# blocks in the later windows, so an update that keeps the first window's offer mismatches.
+function _add_window_reserve_offers!(sys, reserve;
+    later = p -> PiecewiseStepData([0.0, 30.0, 60.0, 100.0], [p + 5, 1.5(p + 5), 2(p + 5)]),
+)
+    horizon_count = IS.get_horizon_count(
+        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
+    initial_times = collect(PSY.get_forecast_initial_times(sys))
+    units =
+        [g for g in get_components(ThermalStandard, sys) if reserve in PSY.get_services(g)]
+    for (i, g) in enumerate(units)
+        energy_slope = PSY.get_proportional_term(
+            PSY.get_value_curve(PSY.get_variable_operation_cost(get_operation_cost(g))),
+        )
+        set_operation_cost!(
+            g,
+            MarketBidCost(;
+                minimum_energy_offer = LinearCurve(0.0),
+                start_up = (hot = 0.0, warm = 0.0, cold = 0.0),
+                shut_down = LinearCurve(0.0),
+                incremental_offer_curves = make_market_bid_curve(
+                    [0.0, get_max_active_power(g, u"NU")], [energy_slope], 0.0;
+                    power_units = IS.NaturalUnit()),
+            ),
+        )
+        p = 8.0 + 2.0 * i
+        data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
+        for (w, initial_time) in enumerate(initial_times)
+            curve = if w == 1
+                PiecewiseStepData([0.0, 50.0, 100.0], [p, 1.5p])
+            else
+                later(p)
+            end
+            data[initial_time] = fill(curve, horizon_count)
+        end
+        ts = Deterministic(;
+            name = get_name(reserve),
+            data = data,
+            resolution = first(PSY.get_time_series_resolutions(sys)),
+            interval = PSY.get_forecast_interval(sys),
+        )
+        PSY.set_service_bid!(sys, g, reserve, ts, IS.NaturalUnit())
+    end
+    return units
+end
+
+function _reserve_offer_template()
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
+    return template
 end
 
 @testset "Cost update matches a fresh build" begin
@@ -282,30 +343,51 @@ end
         @test !PSI.has_container_key(
             container, PiecewiseLinearBlockIncrementalOfferConstraint, ThermalStandard)
     end
+
+    @testset "Per-device reserve offers that vary by window" begin
+        sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+        reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+        @test !isempty(_add_window_reserve_offers!(sys, reserve))
+        offer_model(s; initial_time) = DecisionModel(
+            _reserve_offer_template(), s; name = "UC", store_variable_names = true,
+            optimizer = HiGHS_optimizer, initial_time = initial_time)
+        @test isempty(update_vs_fresh_build(offer_model, sys, ThermalStandard))
+
+        # A model that rebuilds reads the updated values, and the store writes them.
+        initial_time = first(PSY.get_forecast_initial_times(sys))
+        rebuilt = DecisionModel(_reserve_offer_template(), sys; name = "UC",
+            optimizer = HiGHS_optimizer, initial_time = initial_time,
+            rebuild_model = true)
+        models = SimulationModels(; decision_models = [rebuilt])
+        sequence = SimulationSequence(;
+            models = models, ini_cond_chronology = InterProblemChronology())
+        sim = Simulation(; name = "reserve_offer_rebuild", steps = 2, models = models,
+            sequence = sequence, initial_time = initial_time,
+            simulation_folder = mktempdir())
+        @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+        @test execute!(sim; in_memory = false) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    end
 end
 
-# Park City offers `first_curve` in the first window and `later_curve` in the later windows.
-function _add_two_window_series!(sys, unit, first_curve, later_curve)
-    horizon_count = IS.get_horizon_count(
-        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
-    initial_times = collect(PSY.get_forecast_initial_times(sys))
-    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
-    for (w, initial_time) in enumerate(initial_times)
-        curve = if w == 1
-            first_curve
+# `first_value` in the first window and `later_value` in the later windows.
+function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
+    data = OrderedDict{DateTime, Vector{T}}()
+    for (w, initial_time) in enumerate(PSY.get_forecast_initial_times(sys))
+        value = if w == 1
+            first_value
         else
-            later_curve
+            later_value
         end
-        data[initial_time] = fill(curve, horizon_count)
+        data[initial_time] = fill(value, horizon_count)
     end
-    ts = Deterministic(;
-        name = "two_window_offer",
-        data = data,
-        resolution = first(PSY.get_time_series_resolutions(sys)),
-        interval = PSY.get_forecast_interval(sys),
-    )
-    return add_time_series!(sys, unit, ts)
+    return Deterministic(; name = name, data = data, resolution = resolution,
+        interval = PSY.get_forecast_interval(sys))
 end
+
+_add_two_window_series!(sys, unit, first_curve, later_curve) = add_time_series!(
+    sys, unit, _two_window_series(sys, "two_window_offer", first_curve, later_curve))
 
 function _two_window_offer_system(first_curve, later_curve)
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
@@ -332,13 +414,13 @@ function _two_window_plain_system(first_curve, later_curve)
     return sys
 end
 
-function _no_min_model(sys)
+function _no_min_model(sys; rebuild_model = false)
     template = POM.PowerOperationsProblemTemplate(
         NetworkModel(CopperPlateNetwork; use_slacks = true))
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, sys; optimizer = HiGHS_optimizer,
-        horizon = Hour(24), interval = Hour(24))
+        horizon = Hour(24), interval = Hour(24), rebuild_model = rebuild_model)
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
@@ -365,38 +447,134 @@ end
         model, PSI.SimulationState())
 end
 
-@testset "In-place demand curve update checks that each new window starts at 0" begin
+@testset "Offer update of a model that rebuilds checks the curvature of each new window" begin
+    convex_from_zero = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    non_convex = PiecewiseStepData([0.0, 120.0, 170.0], [20.0, 10.0])
+    for make_system in (_two_window_offer_system, _two_window_plain_system)
+        model = _no_min_model(
+            make_system(convex_from_zero, non_convex); rebuild_model = true)
+        @test_throws "Park City is non-convex at time step 1" PSI.update_parameters!(
+            model, PSI.SimulationState())
+    end
+end
+
+# A second series of the same name, with a window every 12 hours.
+function _add_12_hour_series!(sys, unit, name, value)
+    start = first(PSY.get_forecast_initial_times(sys))
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
+    data = OrderedDict(
+        t => fill(value, horizon_count) for
+        t in (start, start + Hour(12), start + Hour(24)))
+    return add_time_series!(
+        sys,
+        unit,
+        Deterministic(; name = name, data = data,
+            resolution = resolution, interval = Hour(12)),
+    )
+end
+
+@testset "Offer update reads the series at the model's interval" begin
+    first_curve = PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0])
+    later_curve = PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0])
+    other_curve = PiecewiseStepData([0.0, 120.0, 170.0], [40.0, 50.0])
+    sys = _two_window_offer_system(first_curve, later_curve)
+    unit = get_component(ThermalStandard, sys, "Park City")
+    _add_12_hour_series!(sys, unit, "two_window_offer", other_curve)
+    model = _no_min_model(sys)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    slopes = PSI.get_parameter_array(
+        PSI.get_optimization_container(model),
+        POM.IncrementalPiecewiseLinearSlopeParameter, ThermalStandard)
+    @test slopes["Park City", :, 1].data == [15.0, 30.0]
+end
+
+@testset "Fuel cost update reads the series at the model's interval" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    unit = get_component(ThermalStandard, sys, "Park City")
+    key = add_time_series!(sys, unit, _two_window_series(sys, "fuel_cost", 3.0, 5.0))
+    _add_12_hour_series!(sys, unit, "fuel_cost", 9.0)
+    cost = deepcopy(get_operation_cost(unit))
+    PSY.set_variable_operation_cost!(
+        cost,
+        PSY.EnergyInputCurve(LinearCurve(0.0, 5.0), PSY.MMBtu, key, u"USD" / PSY.MMBtu,
+            PSY.EnergyInputType.FUEL),
+    )
+    set_operation_cost!(unit, cost)
+    model = _no_min_model(sys)
+    fuel_cost = PSI.get_parameter_array(
+        PSI.get_optimization_container(model), FuelCostParameter, ThermalStandard)
+    @test fuel_cost["Park City", :].data == fill(3.0, 24)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    @test fuel_cost["Park City", :].data == fill(5.0, 24)
+end
+
+# A built model whose demand curve reserve moves to `later_curve` in the second window.
+function _two_window_ordc_model(later_curve)
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
     static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
     ordc = OnlineReserve{ReserveUp}(;
         name = "ORDC_TS", available = true, time_frame = PSY.get_time_frame(static_ordc))
     add_service!(sys, ordc, get_components(ThermalStandard, sys))
-    horizon_count = IS.get_horizon_count(
-        PSY.get_forecast_horizon(sys), first(PSY.get_time_series_resolutions(sys)))
-    initial_times = collect(PSY.get_forecast_initial_times(sys))
-    data = OrderedDict{DateTime, Vector{PiecewiseStepData}}()
-    for (w, initial_time) in enumerate(initial_times)
-        start = if w == 1
-            0.0
-        else
-            10.0
-        end
-        data[initial_time] = fill(
-            PiecewiseStepData([start, 20.0, 40.0], [150.0, 27.5]), horizon_count)
-    end
-    ts = Deterministic(;
-        name = "variable_cost",
-        data = data,
-        resolution = first(PSY.get_time_series_resolutions(sys)),
-        interval = PSY.get_forecast_interval(sys),
-    )
-    key = add_time_series!(sys, ordc, ts)
+    first_curve = PiecewiseStepData([0.0, 20.0, 40.0], [150.0, 27.5])
+    key = add_time_series!(
+        sys, ordc, _two_window_series(sys, "variable_cost", first_curve, later_curve))
     PSY.set_variable!(ordc, PSY.make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
     model = DecisionModel(_ordc_template(), sys; optimizer = HiGHS_optimizer,
         horizon = Hour(24), interval = Hour(24))
     @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
+    return model
+end
+
+@testset "Demand curve update checks each new window as the build does" begin
+    from_10 = PiecewiseStepData([10.0, 20.0, 40.0], [150.0, 27.5])
     @test_throws "starts at 0.1. It must start at 0.0 (system base per unit, time step 1)." PSI.update_parameters!(
+        _two_window_ordc_model(from_10), PSI.SimulationState())
+    non_concave = PiecewiseStepData([0.0, 20.0, 40.0], [27.5, 150.0])
+    @test_throws "OnlineReserve ORDC_TS is non-concave at time step 1" PSI.update_parameters!(
+        _two_window_ordc_model(non_concave), PSI.SimulationState())
+end
+
+@testset "In-place reserve offer update checks the curvature of each new window" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    _add_window_reserve_offers!(sys, reserve;
+        later = p -> PiecewiseStepData([0.0, 50.0, 100.0], [2p, p]))
+    model = DecisionModel(_reserve_offer_template(), sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    IOM.advance_execution_count!(model)
+    @test_throws "for Reserve1 is non-convex at time step 1" PSI.update_parameters!(
         model, PSI.SimulationState())
+end
+
+@testset "Repeated in-place reserve offer updates keep only the current slope" begin
+    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    # Slopes 10 and 15 in the first window, then 20, 30 and 40.
+    units = _add_window_reserve_offers!(sys, reserve;
+        later = _ -> PiecewiseStepData([0.0, 30.0, 60.0, 100.0], [20.0, 30.0, 40.0]))
+    name = get_name(first(units))
+    model = DecisionModel(_reserve_offer_template(), sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    container = PSI.get_optimization_container(model)
+    blocks =
+        PSI.get_variable(container, POM.PiecewiseLinearBlockReserveOffer, ThermalStandard)
+    objective_slopes() = [
+        JuMP.coefficient(
+            JuMP.objective_function(PSI.get_jump_model(model)),
+            blocks["Reserve1", name, k, 1],
+        ) / get_base_power(sys) for k in 1:3
+    ]
+    @test objective_slopes() ≈ [10.0, 15.0, 0.0]
+    IOM.advance_execution_count!(model)
+    for _ in 1:2
+        PSI.update_parameters!(model, PSI.SimulationState())
+        @test objective_slopes() ≈ [20.0, 30.0, 40.0]
+    end
 end

@@ -132,24 +132,24 @@ function _pad_to_blocks(value::PSY.PiecewiseStepData, n_blocks::Int)
 end
 
 """
-Container that an in-place update of `P` writes: the block variables for a slope, the block
-width rows for a breakpoint. The PWL cost sense of `P` gives the key, as in the build step
-`add_pwl_cost_step!`.
+Container that an in-place update writes: the block variables for a slope, the block width
+rows for a breakpoint. `sense` gives the key, as in the build step `add_pwl_cost_step!`.
 """
 function _pwl_update_target(
-    ::P,
+    ::AbstractPiecewiseLinearSlopeParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     ::Type{T},
-) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    return get_variable(container, get_block_variable(get_pwl_cost_sense(P)), T)
+) where {T <: PSY.Component}
+    return get_variable(container, get_block_variable(sense), T)
 end
 
 function _pwl_update_target(
-    ::P,
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     ::Type{T},
-) where {P <: AbstractPiecewiseLinearBreakpointParameter, T <: PSY.Component}
-    sense = get_pwl_cost_sense(P)
+) where {T <: PSY.Component}
     return get_constraint(
         container, get_block_width_constraint(get_block_constraint(sense)), T)
 end
@@ -174,6 +174,7 @@ end
 # Breakpoints re-parametrize the block-width constraint's RHS in place; no objective term changes.
 function update_variable_cost!(
     ::P,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     width_container::SparseAxisArray{JuMP.ConstraintRef},
     function_data::PSY.PiecewiseStepData,
@@ -185,7 +186,7 @@ function update_variable_cost!(
         _converted_piecewise_data(container, function_data, component, power_units)
     _update_pwl_width_constraint!(
         width_container,
-        get_pwl_cost_sense(P),
+        sense,
         PSY.get_name(component),
         time_period,
         PSY.get_x_coords(converted_data),
@@ -242,9 +243,8 @@ function _update_pwl_offsets!(
     return
 end
 
-# The build checks only the first window. Each new window gets the same checks here.
+# Each new window's curve must start at the anchor point, as in the build.
 function _validate_pwl_window_step(
-    sense::IOM.AbstractPiecewiseLinearCostSense,
     component::T,
     ::Type{U},
     ::Type{D},
@@ -262,8 +262,6 @@ function _validate_pwl_window_step(
                 "(system base per unit, time step $t).",
             ),
         )
-    IOM.validate_pwl_cost_data(sense, converted) ||
-        POM.throw_pwl_curvature_error(sense, component, " at time step $t")
     return
 end
 
@@ -283,7 +281,7 @@ function _update_pwl_offset_rows!(
     component_name = PSY.get_name(component)
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         converted = _converted_piecewise_data(container, value, component, power_units)
-        _validate_pwl_window_step(sense, component, U, D, converted, anchor_points[t], t)
+        _validate_pwl_window_step(component, U, D, converted, anchor_points[t], t)
         IOM.update_pwl_offset!(
             rows[get_pwl_link_key(sense, component_name, t)...],
             first(PSY.get_x_coords(converted)),
@@ -341,7 +339,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _update_scalar_cost_values!(param, raw_values, parameter_array, name)
     return
@@ -362,6 +361,19 @@ function _update_scalar_cost_values!(
         value = unwrap_for_param(param, raw_value, additional_axes)
         _set_param_value!(parameter_array, _maybe_tuple(param, value), name, t)
     end
+    return
+end
+
+# The build checks only the first window, and a rebuild reuses the updated values unchecked.
+# Slopes and breakpoints share one series, so only the breakpoint update checks it.
+_validate_window_curvature(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
+
+function _validate_window_curvature(
+    ::P,
+    component::PSY.Component,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
+) where {P <: AbstractPiecewiseLinearBreakpointParameter}
+    POM._validate_pwl_cost_series(get_pwl_cost_sense(P), component, raw_values)
     return
 end
 
@@ -390,10 +402,13 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
+    _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
         param,
+        get_pwl_cost_sense(T),
         container,
         raw_values,
         parameter_array,
@@ -437,10 +452,13 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
+    _validate_window_curvature(param, component, raw_values)
     _update_piecewise_cost_values!(
         param,
+        get_pwl_cost_sense(T),
         container,
         raw_values,
         parameter_array,
@@ -450,6 +468,79 @@ function handle_variable_cost_parameter(
     )
     _edits_in_place(container) || return
     _validate_reserve_curve_starts(param, container, component, raw_values, power_units)
+    return
+end
+
+# Per-device reserve offers: POM keys them by the device-service pair and the service name,
+# one row per offering device of `D`.
+function IOM.update_container_parameter_values!(
+    optimization_container::OptimizationContainer,
+    model::IOM.AbstractOptimizationModel,
+    key::ParameterKey{T, IOM.ComponentPairKey{D, S}},
+    ::DatasetContainer{InMemoryDataset},
+) where {T <: _AnyPiecewiseLinearParameter, D <: PSY.Component, S <: PSY.Service}
+    parameter_array = get_parameter_array(optimization_container, key)
+    _update_reserve_offer_values!(parameter_array, T(), D, key.meta, model)
+    return
+end
+
+function _update_reserve_offer_values!(
+    parameter_array::DenseAxisArray,
+    param::T,
+    ::Type{D},
+    service_name::String,
+    model::DecisionModel,
+) where {T <: _AnyPiecewiseLinearParameter, D <: PSY.Component}
+    container = get_optimization_container(model)
+    _edits_in_place(container) && is_synchronized(container) &&
+        error(
+            "Cannot update $(T) on a synchronized container; objective expressions would " *
+            "be re-augmented and double-counted",
+        )
+    initial_forecast_time = get_current_time(model)
+    horizon = get_time_steps(container)[end]
+    system = get_system(model)
+    sense = POM.ReserveOffer(service_name)
+    for name in axes(parameter_array, 1)
+        device = PSY.get_component(D, system, name)
+        isnothing(device) && error(
+            "Component $(D) named '$(name)' is no longer in the system; " *
+            "cannot update parameter $(T)",
+        )
+        raw_values = get_time_series_values!(
+            POM._reserve_offer_ts_type(PSY.get_operation_cost(device)),
+            model,
+            device,
+            service_name,
+            initial_forecast_time,
+            horizon;
+            interval = get_interval(get_settings(model)),
+        )
+        _validate_reserve_offer_curves(param, sense, device, raw_values)
+        # `set_service_bid!` stores every reserve offer in natural units.
+        _update_piecewise_cost_values!(param, sense, container, raw_values,
+            parameter_array, device, name, IS.NaturalUnit())
+    end
+    return
+end
+
+# The build checks only the first window, and a rebuild reuses these values unchecked.
+_validate_reserve_offer_curves(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
+
+function _validate_reserve_offer_curves(
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    sense::POM.ReserveOffer,
+    device::PSY.Component,
+    raw_values::AbstractVector{PSY.PiecewiseStepData},
+)
+    for (t, value) in enumerate(raw_values)
+        IOM.validate_pwl_cost_data(sense, value) || throw(
+            ArgumentError(
+                "Reserve offer curve of $(nameof(typeof(device))) $(PSY.get_name(device)) " *
+                "for $(sense.service_name) is non-convex at time step $t",
+            ),
+        )
+    end
     return
 end
 
@@ -481,6 +572,7 @@ end
 # Function barrier, as in `_update_scalar_cost_values!`.
 function _update_piecewise_cost_values!(
     param::T,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     raw_values,
     parameter_array,
@@ -497,8 +589,9 @@ function _update_piecewise_cost_values!(
     _edits_in_place(container) || return
     _update_piecewise_cost_rows!(
         param,
+        sense,
         container,
-        _pwl_update_target(param, container, typeof(component)),
+        _pwl_update_target(param, sense, container, typeof(component)),
         raw_values,
         n_blocks,
         component,
@@ -510,6 +603,7 @@ end
 # Function barrier: the target comes from a container lookup, once for each component.
 function _update_piecewise_cost_rows!(
     param::_AnyPiecewiseLinearParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     target::SparseAxisArray,
     raw_values,
@@ -520,6 +614,7 @@ function _update_piecewise_cost_rows!(
     for (t, value::PSY.PiecewiseStepData) in enumerate(raw_values)
         update_variable_cost!(
             param,
+            sense,
             container,
             target,
             _pad_to_blocks(value, n_blocks),
@@ -569,7 +664,8 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon,
+        horizon;
+        interval = get_interval(get_settings(model)),
     )
     _update_fuel_cost_values!(raw_values, parameter_array, name)
     return
@@ -588,6 +684,7 @@ end
 # gives the block variables, their keys and the sign, and the IOM hook writes the term.
 function update_variable_cost!(
     ::P,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     container::OptimizationContainer,
     blocks::SparseAxisArray{JuMP.VariableRef},
     function_data::PSY.PiecewiseStepData,
@@ -595,7 +692,6 @@ function update_variable_cost!(
     time_period::Int,
     power_units::IS.AbstractUnitSystem,
 ) where {P <: AbstractPiecewiseLinearSlopeParameter, T <: PSY.Component}
-    sense = get_pwl_cost_sense(P)
     component_name = PSY.get_name(component)
     converted_data =
         _converted_piecewise_data(container, function_data, component, power_units)
