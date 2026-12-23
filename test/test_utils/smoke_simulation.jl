@@ -22,8 +22,8 @@ solver = optimizer_with_attributes(
 
 include(joinpath(@__DIR__, "operations_problem_templates.jl"))
 
-template_uc = test_template_unit_commitment(CopperPlateNetworkModel)
-template_ed = test_template_economic_dispatch(CopperPlateNetworkModel)
+template_uc = test_template_unit_commitment(CopperPlateNetwork)
+template_ed = test_template_economic_dispatch(CopperPlateNetwork)
 
 models = SimulationModels(;
     decision_models = [

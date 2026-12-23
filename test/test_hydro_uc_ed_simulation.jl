@@ -56,7 +56,7 @@ function _model_results(sim, name::String, sys::PSY.System)
 end
 
 function _pump_template(formulation)
-    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(
@@ -155,7 +155,7 @@ end
     set_device_model!(template_ed, InterruptiblePowerLoad, StaticPowerLoad)
     set_network_model!(
         template_ed,
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true),
+        NetworkModel(CopperPlateNetwork; use_slacks = true),
     )
     feedforwards = Dict(
         "ED" => [
@@ -235,7 +235,7 @@ end
     transform_single_time_series!(sys_ed, Hour(1), Hour(1))
 
     function water_template()
-        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+        template = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
         set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
         set_device_model!(template, PowerLoad, StaticPowerLoad)
         set_device_model!(template, HydroTurbine, HydroTurbineWaterLinearDispatch)
@@ -243,7 +243,7 @@ end
             template,
             DeviceModel(
                 HydroReservoir,
-                HydroWaterModelReservoir;
+                HydroReservoirWater;
                 attributes = Dict("hydro_target" => false, "hydro_budget" => false),
             ),
         )
@@ -302,11 +302,11 @@ end
         set_ramp_limits!(hy, (up = 0.065u"SU/minute", down = 0.065u"SU/minute"))
     end
 
-    template_uc = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template_uc = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template_uc, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template_uc, PowerLoad, StaticPowerLoad)
     set_device_model!(template_uc, HydroDispatch, HydroCommitmentRunOfRiver)
-    template_ed = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template_ed = PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template_ed, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template_ed, PowerLoad, StaticPowerLoad)
     set_device_model!(template_ed, HydroDispatch, HydroDispatchRunOfRiver)

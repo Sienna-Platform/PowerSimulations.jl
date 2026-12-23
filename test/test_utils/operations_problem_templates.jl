@@ -1,4 +1,4 @@
-function get_thermal_dispatch_template_network(network = CopperPlateNetworkModel)
+function get_thermal_dispatch_template_network(network = CopperPlateNetwork)
     template = PowerOperationsProblemTemplate(network)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
@@ -9,13 +9,13 @@ function get_thermal_dispatch_template_network(network = CopperPlateNetworkModel
 end
 
 function get_template_basic_uc_simulation()
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, InterruptiblePowerLoad, StaticPowerLoad)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     return template
 end
 
@@ -25,20 +25,20 @@ function get_template_standard_uc_simulation()
     return template
 end
 
-function get_template_nomin_ed_simulation(network = CopperPlateNetworkModel)
+function get_template_nomin_ed_simulation(network = CopperPlateNetwork)
     template = PowerOperationsProblemTemplate(network)
     set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, InterruptiblePowerLoad, PowerLoadDispatch)
     set_device_model!(template, HydroTurbine, HydroTurbineEnergyDispatch)
-    set_device_model!(template, HydroReservoir, HydroEnergyModelReservoir)
+    set_device_model!(template, HydroReservoir, HydroReservoirEnergy)
     return template
 end
 
 # Test fixtures mirroring PSI's now-removed `template_unit_commitment`/
 # `template_economic_dispatch` defaults; not a supported API.
-function test_template_unit_commitment(network = CopperPlateNetworkModel)
+function test_template_unit_commitment(network = CopperPlateNetwork)
     template = PowerOperationsProblemTemplate(network)
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -53,7 +53,7 @@ function test_template_unit_commitment(network = CopperPlateNetworkModel)
     return template
 end
 
-function test_template_economic_dispatch(network = CopperPlateNetworkModel)
+function test_template_economic_dispatch(network = CopperPlateNetwork)
     template = test_template_unit_commitment(network)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     return template
@@ -62,7 +62,7 @@ end
 # Unit commitment with a range reserve and time-series stepwise-cost (ORDC) reserves.
 function _ordc_template()
     template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     # Off-line reserve is supplied by units that are off, so the thermals need a commitment.
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)

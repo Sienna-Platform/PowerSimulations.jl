@@ -43,7 +43,7 @@ function POM.construct_device!(
     ::PSY.System,
     ::IOM.ArgumentConstructStage,
     model::IOM.DeviceModel{PowerLoad, WindowRollProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 )
     IOM.add_param_container_shared_axes!(
         container,
@@ -62,7 +62,7 @@ POM.construct_device!(
     ::PSY.System,
     ::IOM.ModelConstructStage,
     ::IOM.DeviceModel{PowerLoad, WindowRollProbe},
-    ::IOM.NetworkModel,
+    ::POM.NetworkModel,
 ) = nothing
 
 # What the decision state and the system state hold each time a model reads its parameters
@@ -256,7 +256,7 @@ end
         ),
     )
     template_ed = get_template_basic_uc_simulation()
-    template_em = get_template_nomin_ed_simulation(CopperPlateNetworkModel)
+    template_em = get_template_nomin_ed_simulation(CopperPlateNetwork)
     for template in (template_uc, template_ed, template_em)
         set_device_model!(template, Line, StaticBranch)
     end

@@ -124,7 +124,7 @@ function build_simulation(
     set_network_model!(
         template_uc,
         NetworkModel(
-            PTDFNetworkModel;
+            PTDFNetwork;
         ),
     )
 
