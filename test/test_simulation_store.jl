@@ -340,3 +340,46 @@ end
         )
     end
 end
+
+@testset "Emulator rows of every step read back" begin
+    key = IOM.VariableKey(ActivePowerVariable, ThermalStandard)
+    num_steps = 3
+    num_rows = 4 * num_steps
+    resolution = IS.time_period_conversion(Minute(15))
+    params = SimulationStoreParams(
+        DateTime("2024-01-01T00:00:00"),
+        Hour(1),
+        num_steps,
+        OrderedDict{Symbol, ModelStoreParams}(),
+        OrderedDict(
+            :Emulator => ModelStoreParams(
+                4,
+                IS.time_period_conversion(Hour(1)),
+                resolution,
+                resolution,
+                100.0,
+                Base.UUID("4076af6c-e467-56ae-b986-b466b2749572"),
+            ),
+        ),
+    )
+    reqs = SimulationModelStoreRequirements()
+    reqs.variables[key] = Dict("columns" => (["a", "b"],), "dims" => (num_rows, 2))
+    open_store(HdfSimulationStore, mktempdir(), "w") do store
+        initialize_problem_storage!(
+            store,
+            params,
+            Dict{Symbol, SimulationModelStoreRequirements}(),
+            reqs,
+            CacheFlushRules(),
+        )
+        for row in 1:num_rows
+            array = DenseAxisArray(reshape([row, 10.0 * row], 2, 1), ["a", "b"], 1:1)
+            write_result!(store, :Emulator, key, row, DateTime("2024-01-01"), array)
+        end
+        read_row(row) = read_result(DenseAxisArray, store, :Emulator, key, row).data
+        # Row 9 is the first row of the third step.
+        @test read_row(9) == [9.0; 90.0;;]
+        @test read_row(num_rows) == [12.0; 120.0;;]
+        @test_throws "index = 13 cannot be larger than 12" read_row(13)
+    end
+end

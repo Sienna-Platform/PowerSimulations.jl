@@ -92,7 +92,7 @@ end
         unit,
         (up = pmax * u"SU/minute", down = 0.25 * pmax / 60 * u"SU/minute"),
     )
-    set_active_power!(unit, 0.5 * pmax * u"SU")
+    set_active_power_setpoint!(unit, 0.5 * pmax * u"SU")
     initial_times = collect(PSY.get_forecast_initial_times(sys))
     resolution = first(PSY.get_time_series_resolutions(sys))
     n = Dates.Millisecond(PSY.get_forecast_horizon(sys)) ÷ Dates.Millisecond(resolution)
