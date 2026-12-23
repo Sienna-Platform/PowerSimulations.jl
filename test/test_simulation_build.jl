@@ -135,10 +135,10 @@ end
 @testset "Test SemiContinuous Feedforward with Active and Reactive Power variables" begin
     template_uc = get_template_basic_uc_simulation()
     set_device_model!(template_uc, Line, StaticBranchUnbounded)
-    set_network_model!(template_uc, NetworkModel(DCPNetworkModel; use_slacks = true))
+    set_network_model!(template_uc, NetworkModel(DCPNetwork; use_slacks = true))
     # network slacks added because of data issues
     template_ed =
-        get_template_nomin_ed_simulation(NetworkModel(ACPNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(ACPNetwork; use_slacks = true))
     set_device_model!(template_ed, Line, StaticBranchUnbounded)
     c_sys5_hy_uc = PSB.build_system(PSITestSystems, "c_sys5_hy_uc")
     c_sys5_hy_ed = PSB.build_system(PSITestSystems, "c_sys5_hy_ed")
@@ -217,10 +217,10 @@ end
 
 @testset "Test Upper/Lower Bound Feedforwards" begin
     template_uc = get_template_basic_uc_simulation()
-    set_network_model!(template_uc, NetworkModel(PTDFNetworkModel; use_slacks = true))
+    set_network_model!(template_uc, NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_uc, DeviceModel(Line, StaticBranchBounds))
     template_ed =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(template_ed, DeviceModel(Line, StaticBranchBounds))
     c_sys5_hy_uc = PSB.build_system(PSITestSystems, "c_sys5_hy_uc")
     c_sys5_hy_ed = PSB.build_system(PSITestSystems, "c_sys5_hy_ed")
@@ -432,7 +432,7 @@ function _single_window_system()
 end
 
 function _single_window_simulation(; steps = 1, kwargs...)
-    template = POM.PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetworkModel))
+    template = POM.PowerOperationsProblemTemplate(NetworkModel(CopperPlateNetwork))
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(template, _single_window_system(); name = "UC",
@@ -646,7 +646,7 @@ end
 
 function _line_rating_template()
     template =
-        get_template_nomin_ed_simulation(NetworkModel(PTDFNetworkModel; use_slacks = true))
+        get_template_nomin_ed_simulation(NetworkModel(PTDFNetwork; use_slacks = true))
     set_device_model!(
         template,
         DeviceModel(Line, StaticBranch;

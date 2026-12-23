@@ -145,7 +145,7 @@ function build_generic_mbc_model(sys::System;
 )
     template = PowerOperationsProblemTemplate(
         NetworkModel(
-            CopperPlateNetworkModel;
+            CopperPlateNetwork;
             duals = [CopperPlateBalanceConstraint],
         ),
     )
