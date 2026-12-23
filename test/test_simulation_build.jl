@@ -928,7 +928,7 @@ function _resequenced_simulation(sim; allow_different_components)
 end
 
 _ed_feedforwards(sim) =
-    IOM.get_feedforwards(
+    POM.get_feedforwards(
         POM.get_device_models(
             PSI.get_template(PSI.get_simulation_model(PSI.get_models(sim), :ED)),
         )[:ThermalStandard],
@@ -1103,7 +1103,7 @@ function _emulator_feedforward_simulation(models; allow_different_components)
 end
 
 _em_feedforwards(models) =
-    IOM.get_feedforwards(
+    POM.get_feedforwards(
         POM.get_device_models(PSI.get_template(PSI.get_emulation_model(models)))[:ThermalStandard],
     )
 
