@@ -92,7 +92,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     cases = _value_axes_cases(sys)
     expected = [_add_value_axes_series!(sys, c, axes) for (_, _, c, axes) in cases]
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(
@@ -137,7 +137,7 @@ end
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
     cases = _value_axes_cases(sys)
     expected = [_add_value_axes_single_series!(sys, c, axes) for (_, _, c, axes) in cases]
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     # A left-hand-side parameter needs a rebuild at every step of a recurrent solve.
     model = EmulationModel(
@@ -211,7 +211,7 @@ function _test_shared_rows_update!(model, ts_type, steps)
 end
 
 function _shared_rows_model(sys; horizon, interval)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     model = DecisionModel(
@@ -251,7 +251,7 @@ end
 
 @testset "Parameters sharing a series name refresh together between solves" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_re")
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_device_model!(template, RenewableDispatch, RenewableFullDispatch)
@@ -304,7 +304,7 @@ end
 
 @testset "Reserve requirements refresh from the reader between solves" begin
     sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
-    template = PowerOperationsProblemTemplate(CopperPlateNetworkModel)
+    template = PowerOperationsProblemTemplate(CopperPlateNetwork)
     set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))

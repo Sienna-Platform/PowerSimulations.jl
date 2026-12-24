@@ -96,7 +96,7 @@ julia --project=docs docs/make.jl
 ```
 - Test runner is the classic `@includetests ARGS` runner plus Aqua. Test files are `test_*.jl`; deps live in `test/Project.toml` with the same path pins as the package.
 - Test fixtures come from PSB `PSITestSystems` (`c_sys5_uc`, `c_sys5_ed`, `c_sys5_hy_uc`, …). Hydro simulation tests use POM's native hydro formulations through `test/test_utils/operations_problem_templates.jl`.
-- Test templates use POM names: `PowerOperationsProblemTemplate`, `CopperPlateNetworkModel`, `PTDFNetworkModel`, `DCPNetworkModel`, `ACPNetworkModel`. There is no `ProblemTemplate` alias.
+- Test templates use POM names: `PowerOperationsProblemTemplate`, `CopperPlateNetwork`, `PTDFNetwork`, `DCPNetwork`, `ACPNetwork`. There is no `ProblemTemplate` alias.
 
 ## Conventions, invariants, gotchas
 
