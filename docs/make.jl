@@ -53,7 +53,8 @@ links = InterLinks(
             "https://sienna-platform.github.io/PowerNetworkMatrices.jl/stable/",
         ),
     "JuMP" => inventory_source("https://jump.dev/JuMP.jl/stable/"),
-    "PowerModels" => inventory_source("https://lanl-ansi.github.io/PowerModels.jl/stable/"),
+    "PowerModels" =>
+        inventory_source("https://lanl-ansi.github.io/PowerModels.jl/stable/"),
 )
 
 include(joinpath(@__DIR__, "make_tutorials.jl"))
@@ -68,18 +69,17 @@ pages = OrderedDict(
         "Running Power Flow In The Loop with Unit Commitment" => "tutorials/generated_uc_power_flow_in_the_loop.md",
         "G-1 Security-Constrained Reserves" => "tutorials/generated_security_constrained_reserves.md",
     ],
-    "How to..." => Any[
-
-        "...create a problem template" => "how_to/problem_templates.md",
-        "...read the simulation results" => "how_to/read_results.md",
-        "...debug an infeasible model" => "how_to/debugging_infeasible_models.md",
-        "...run security-constrained (N-1) models" => "how_to/security_constrained_models.md",
-        "...customize a device formulation" => "how_to/customize_device_formulation.md",
-        "...register a variable in a custom operation model" => "how_to/register_variable.md",
-        "...configure logging" => "how_to/logging.md",
-        "...inspect simulation events using the recorder" => "how_to/simulation_recorder.md",
-        "...run a parallel simulation" => "how_to/parallel_simulations.md",
-    ],
+    "How to..." =>
+        Any["...create a problem template" => "how_to/problem_templates.md",
+            "...read the simulation results" => "how_to/read_results.md",
+            "...debug an infeasible model" => "how_to/debugging_infeasible_models.md",
+            "...run security-constrained (N-1) models" => "how_to/security_constrained_models.md",
+            "...customize a device formulation" => "how_to/customize_device_formulation.md",
+            "...register a variable in a custom operation model" => "how_to/register_variable.md",
+            "...configure logging" => "how_to/logging.md",
+            "...inspect simulation events using the recorder" => "how_to/simulation_recorder.md",
+            "...run a parallel simulation" => "how_to/parallel_simulations.md",
+        ],
     "Explanation" => Any[
         "explanation/psi_structure.md",
         "explanation/feedforward.md",
