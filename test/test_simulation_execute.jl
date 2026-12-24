@@ -760,7 +760,7 @@ end
     for unit in get_components(ThermalStandard, sys_ed)
         get_name(unit) == "Brighton" || set_available!(unit, false)
     end
-    network = NetworkModel(CopperPlateNetworkModel; use_slacks = true)
+    network = NetworkModel(CopperPlateNetwork; use_slacks = true)
     template_uc = get_template_standard_uc_simulation()
     set_network_model!(template_uc, network)
     template_ed = get_template_nomin_ed_simulation()
