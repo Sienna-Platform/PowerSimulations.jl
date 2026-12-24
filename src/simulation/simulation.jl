@@ -147,34 +147,12 @@ function _get_simulation_initial_times!(sim::Simulation)
     model_initial_times = OrderedDict{Int, Vector{Dates.DateTime}}()
     sim_ini_time = get_initial_time(sim)
     for (model_number, model) in enumerate(get_models(sim).decision_models)
-        system = get_system(model)
-        model_interval = get_interval(get_settings(model))
-        if model_interval == UNSET_INTERVAL
-            interval_kwarg = (;)
-        else
-            interval_kwarg = (; interval = model_interval)
-        end
-        model_horizon = get_horizon(model)
-        system_horizon = PSY.get_forecast_horizon(system; interval_kwarg...)
-        system_interval = PSY.get_forecast_interval(system; interval_kwarg...)
-        if model_horizon > system_horizon
-            throw(
-                IS.ConflictingInputsError(
-                    "$(get_name(model)) model horizon: $(Dates.canonicalize(model_horizon)) and forecast horizon: $(Dates.canonicalize(system_horizon)) are not compatible",
-                ),
-            )
-        end
-        model_initial_times[model_number] =
-            PSY.get_forecast_initial_times(system; interval_kwarg...)
-        for (ix, element) in enumerate(@view model_initial_times[model_number][1:(end - 1)])
-            if !(element + system_interval == model_initial_times[model_number][ix + 1])
-                throw(
-                    IS.ConflictingInputsError(
-                        "The sequence of forecasts in the model's systems are invalid",
-                    ),
-                )
-            end
-        end
+        parameters = _window_parameters(model)
+        model_initial_times[model_number] = IS.get_initial_times(
+            parameters.initial_timestamp,
+            parameters.count,
+            parameters.interval,
+        )
         if !isnothing(sim_ini_time) && sim_ini_time ∉ model_initial_times[model_number]
             throw(
                 IS.ConflictingInputsError(

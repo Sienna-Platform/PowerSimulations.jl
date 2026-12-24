@@ -24,7 +24,7 @@ function _update_parameter_values!(
             "be re-augmented and double-counted",
         )
     system = get_system(model)
-    ts_type = get_deterministic_time_series_type(system)
+    ts_type = get_default_time_series_type(container)
     # The build made rows only for components with the series; availability can change since.
     for name in axes(parameter_array, 1)
         component = PSY.get_component(V, system, name)
@@ -73,7 +73,7 @@ function _update_service_cost_parameter_values!(
             "be re-augmented and double-counted",
         )
     system = get_system(model)
-    ts_type = get_deterministic_time_series_type(system)
+    ts_type = get_default_time_series_type(container)
     for service_name in axes(parameter_array, 1)
         service = PSY.get_component(V, system, service_name)
         isnothing(service) && error(

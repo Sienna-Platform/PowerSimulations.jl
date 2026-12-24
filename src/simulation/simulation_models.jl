@@ -95,20 +95,16 @@ end
 get_decision_models(models::SimulationModels) = models.decision_models
 get_emulation_model(models::SimulationModels) = models.emulation_model
 
+# The window grid a decision model resolved from its data.
+_window_parameters(model::DecisionModel)::IS.ForecastParameters =
+    IOM.get_time_series_parameters(
+        IOM.get_model_time_series(get_optimization_container(model)),
+    )
+
 function determine_horizons!(models::SimulationModels)
     horizons = OrderedDict{Symbol, Dates.Millisecond}()
     for model in models.decision_models
-        container = get_optimization_container(model)
-        settings = get_settings(container)
-        horizon = get_horizon(settings)
-        if horizon == UNSET_HORIZON
-            sys = get_system(model)
-            horizon = PSY.get_forecast_horizon(sys)
-            set_horizon!(settings, horizon)
-            horizons[get_name(model)] = horizon
-        else
-            horizons[get_name(model)] = horizon
-        end
+        horizons[get_name(model)] = _window_parameters(model).horizon
     end
     em = models.emulation_model
     if !isnothing(em)
@@ -118,23 +114,17 @@ function determine_horizons!(models::SimulationModels)
     return horizons
 end
 
-# IS records a single-window forecast with an empty interval; the window spans the horizon.
-function _single_window_interval(system::PSY.System)
-    length(PSY.get_forecast_initial_times(system)) == 1 || return Dates.Millisecond(0)
-    return IS.time_period_conversion(PSY.get_forecast_horizon(system))
-end
-
 function determine_intervals(models::SimulationModels)
     intervals = OrderedDict{Symbol, Dates.Millisecond}()
     for model in models.decision_models
-        model_interval = get_interval(get_settings(model))
-        if model_interval != UNSET_INTERVAL
-            interval = model_interval
-        else
-            system = get_system(model)
-            interval = PSY.get_forecast_interval(system)
-            if interval == Dates.Millisecond(0)
-                interval = _single_window_interval(system)
+        interval = get_interval(get_settings(model))
+        if interval == UNSET_INTERVAL
+            parameters = _window_parameters(model)
+            # A zero stored interval marks a single window, which spans the horizon.
+            if iszero(parameters.interval)
+                interval = Dates.Millisecond(parameters.horizon)
+            else
+                interval = Dates.Millisecond(parameters.interval)
             end
         end
         if interval == Dates.Millisecond(0)

@@ -241,7 +241,7 @@ end
     model = _shared_rows_model(sys; horizon = Hour(24), interval = Hour(1))
     _test_shared_rows_update!(model, PSY.DeterministicSingleTimeSeries, 3)
     @test (
-        PSY.DeterministicSingleTimeSeries,
+        IOM.DecisionSeriesType,
         "max_active_power",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(1)),
@@ -297,7 +297,7 @@ end
         keys(IOM.get_time_series_readers(IOM.get_optimization_container(model))),
     ) ==
           [(
-        PSY.Deterministic,
+        IOM.DecisionSeriesType,
         "max_active_power",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(24)),
