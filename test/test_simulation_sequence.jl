@@ -162,3 +162,18 @@ end
     @test occursin("Allow Different Components", text)
     @test occursin("true", text)
 end
+
+@testset "SimulationSequence prints a step interval below one hour" begin
+    models = SimulationModels([
+        DecisionModel(
+            MockOperationProblem;
+            horizon = Hour(1),
+            interval = Minute(30),
+            resolution = Minute(5),
+            steps = 2,
+            name = "ED",
+        ),
+    ])
+    sequence = SimulationSequence(; models = models)
+    @test occursin("30 minutes", sprint(show, MIME"text/plain"(), sequence))
+end

@@ -752,6 +752,69 @@ end
     end
 end
 
+# The 5-minute model commits only "Brighton", so the hourly model alone writes the 5-minute
+# state of the other units and starts its second solve from it.
+@testset "An hourly model restarts from exact on and off times in a 5-minute state" begin
+    sys_uc = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sys_ed = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_ed"))
+    for unit in get_components(ThermalStandard, sys_ed)
+        get_name(unit) == "Brighton" || set_available!(unit, false)
+    end
+    network = NetworkModel(CopperPlateNetwork; use_slacks = true)
+    template_uc = get_template_standard_uc_simulation()
+    set_network_model!(template_uc, network)
+    template_ed = get_template_nomin_ed_simulation()
+    set_network_model!(template_ed, deepcopy(network))
+    set_device_model!(template_ed, ThermalStandard, ThermalBasicUnitCommitment)
+    models = SimulationModels(;
+        decision_models = [
+            DecisionModel(template_uc, sys_uc; name = "UC", optimizer = HiGHS_optimizer),
+            DecisionModel(template_ed, sys_ed; name = "ED", optimizer = HiGHS_optimizer),
+        ],
+    )
+    sequence = SimulationSequence(;
+        models,
+        feedforwards = Dict(
+            "ED" => [
+                FixValueFeedforward(;
+                    component_type = ThermalStandard,
+                    source = OnVariable,
+                    affected_values = [OnVariable],
+                ),
+            ],
+        ),
+        ini_cond_chronology = InterProblemChronology(),
+        allow_different_components = true,
+    )
+    sim = Simulation(;
+        name = "duration_restart",
+        steps = 2,
+        models,
+        sequence,
+        simulation_folder = mktempdir(; cleanup = true),
+    )
+    @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+
+    uc = get_decision_problem_results(SimulationResults(sim), "UC")
+    container = IOM.get_optimization_container(PSI.get_simulation_model(sim, :UC))
+    for (aux, initial_type) in (
+        ("TimeDurationOn", POM.InitialTimeDurationOn()),
+        ("TimeDurationOff", POM.InitialTimeDurationOff()),
+    )
+        counts = read_realized_aux_variable(uc, "$(aux)__ThermalStandard")
+        ends = Float64[]
+        for ic in IOM.get_initial_condition(container, initial_type, ThermalStandard)
+            unit_counts = counts[counts.name .== IOM.get_component_name(ic), :value]
+            push!(ends, unit_counts[24])
+            @test IOM.get_condition(ic) ≈ unit_counts[24]
+        end
+        # Some unit holds its status through the first day and some unit switches.
+        @test any(>=(24.0), ends)
+        @test any(x -> 0.0 < x < 24.0, ends)
+    end
+end
+
 # Executes a UC and an ED in which `model` does not model `unit`, and reads back each
 # model's realized thermal power.
 function _realized_power_with_unit_left_out(model, unit)
