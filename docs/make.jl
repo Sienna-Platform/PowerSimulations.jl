@@ -16,7 +16,10 @@ const inventory_cache_dir = mktempdir()
 
 function inventory_source(root_url; inventory_file = "objects.inv")
     url = root_url * inventory_file
-    local_path = joinpath(inventory_cache_dir, replace(root_url, r"[^A-Za-z0-9]" => "_"))
+    local_path = joinpath(
+        inventory_cache_dir,
+        replace(root_url, r"[^A-Za-z0-9]" => "_") * inventory_file,
+    )
     try
         download(url, local_path; timeout = 30.0)
         return (root_url, local_path, url)
