@@ -15,6 +15,13 @@ time-series API expects.
 _to_is_resolution(resolution::Dates.Millisecond) =
     resolution == UNSET_RESOLUTION ? nothing : resolution
 
+"""
+Return an iterator of available components of type `T` from `sys` matching `model`'s
+subsystem and optional `"filter_function"` attribute.
+
+Prefer this overload inside [`construct_device!`](@ref) extensions over `PSY.get_components`
+so component availability, subsystem scoping, and custom filters are applied consistently.
+"""
 function get_available_components(
     model::DeviceModel{T, <:AbstractDeviceFormulation},
     sys::PSY.System,

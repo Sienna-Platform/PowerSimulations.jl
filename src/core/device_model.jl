@@ -135,6 +135,10 @@ get_services(m::DeviceModel) = m.services
 get_services(::Nothing) = nothing
 get_use_slacks(m::DeviceModel) = m.use_slacks
 get_duals(m::DeviceModel) = m.duals
+"""
+Return the `Dict{Type{<:ParameterType}, String}` mapping parameter types to component
+time-series names configured on `m`.
+"""
 get_time_series_names(m::DeviceModel) = m.time_series_names
 get_attributes(m::DeviceModel) = m.attributes
 get_attribute(::Nothing, ::String) = nothing

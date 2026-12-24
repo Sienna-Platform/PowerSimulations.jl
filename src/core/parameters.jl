@@ -123,6 +123,16 @@ function calculate_parameter_values(
     return p_array .* m_array
 end
 
+"""
+Return the `JuMP` parameter references for `column` (typically a component name) across
+time steps.
+
+Time-series parameter containers can share UUID-backed rows across components that point to
+the same underlying time series, so direct indexing into `container.parameter_array` by
+component name fails. Using `get_parameter_column_refs` resolves the correct row and
+preserves `JuMP` parameter references so recurrent simulation updates modify constraint
+right-hand sides in place.
+"""
 function get_parameter_column_refs(container::ParameterContainer, column::AbstractString)
     return get_parameter_column_refs(
         container.attributes,

@@ -60,6 +60,11 @@ function ObjectiveFunction()
     )
 end
 
+"""
+Container holding the underlying `JuMP.Model`, time steps, settings, variables,
+auxiliary variables, parameters, expressions, constraints, duals, objective function,
+and initial conditions for an optimization problem.
+"""
 mutable struct OptimizationContainer <: ISOPT.AbstractOptimizationContainer
     JuMPmodel::JuMP.Model
     time_steps::UnitRange{Int}
@@ -147,6 +152,10 @@ function get_container_keys(container::OptimizationContainer)
     return Iterators.flatten(keys(getfield(container, f)) for f in STORE_CONTAINERS)
 end
 
+"""
+Return the concrete `PSY.TimeSeriesData` subtype expected by `container`
+(for example, `PSY.Deterministic`).
+"""
 get_default_time_series_type(container::OptimizationContainer) =
     container.default_time_series_type
 get_duals(container::OptimizationContainer) = container.duals
@@ -157,6 +166,10 @@ get_initial_conditions(container::OptimizationContainer) = container.initial_con
 get_initial_conditions_data(container::OptimizationContainer) =
     container.initial_conditions_data
 get_initial_time(container::OptimizationContainer) = get_initial_time(container.settings)
+"""
+Return the underlying `JuMP.Model` stored in `container` (also forwarded for
+`OperationModel`).
+"""
 get_jump_model(container::OptimizationContainer) = container.JuMPmodel
 get_metadata(container::OptimizationContainer) = container.metadata
 get_optimizer_stats(container::OptimizationContainer) = container.optimizer_stats
@@ -165,6 +178,9 @@ get_power_flow_evaluation_data(container::OptimizationContainer) =
     container.power_flow_evaluation_data
 get_resolution(container::OptimizationContainer) = get_resolution(container.settings)
 get_settings(container::OptimizationContainer) = container.settings
+"""
+Return the `UnitRange{Int}` of time steps modeled in `container`.
+"""
 get_time_steps(container::OptimizationContainer) = container.time_steps
 get_variables(container::OptimizationContainer) = container.variables
 
@@ -1094,6 +1110,10 @@ function get_variable(container::OptimizationContainer, key::VariableKey)
     return var
 end
 
+"""
+Retrieve the registered variable array keyed by `(T, U, meta)` from `container`.
+Throws `IS.InvalidValue` if the variable is not stored.
+"""
 function get_variable(
     container::OptimizationContainer,
     ::T,
@@ -1189,6 +1209,11 @@ function _add_constraints_container!(
     return cons_container
 end
 
+"""
+Allocate and register a `JuMP.ConstraintRef` container keyed by `(T, U, meta)` over axes
+`axs...` in `container`, returning the allocated container. Set `sparse = true` to allocate
+a `SparseAxisArray` instead of a `DenseAxisArray`.
+"""
 function add_constraints_container!(
     container::OptimizationContainer,
     ::T,
@@ -1545,6 +1570,10 @@ function get_parameter(container::OptimizationContainer, key::ParameterKey)
     return param_container
 end
 
+"""
+Retrieve the registered `ParameterContainer` keyed by `(T, U, meta)` from `container`.
+Throws `IS.InvalidValue` if the parameter is not stored.
+"""
 function get_parameter(
     container::OptimizationContainer,
     ::T,
