@@ -1,3 +1,8 @@
+"""
+Allocate and populate the `ParameterContainer` for parameter type `T` across `devices`
+according to `model`, skipping allocation if the container is already present during a
+model rebuild.
+"""
 function add_parameters!(
     container::OptimizationContainer,
     ::Type{T},
@@ -722,10 +727,16 @@ Given a parameter array, get any additional axes, i.e., those that aren't the fi
 """
 lookup_additional_axes(parameter_array) = axes(parameter_array)[2:(end - 1)]
 
-# Layer of indirection to handle the fact that some parameters come from time series that
-# represent multiple things (e.g., both slopes and breakpoints come from the same time
-# series of `FunctionData`). This function is called on every element of the time series
-# with an expected output axes tuple.
+"""
+Extract, validate, or normalize a single time-series element `ts_elem` against
+`expected_axs` when loading or updating parameter values.
+
+Called on every time-series element both during initial container build and during recurrent
+deterministic updates. The default fallback returns `ts_elem` unchanged. Specialize for
+custom `ParameterType`s to enforce domain constraints or unpack structured time-series
+elements (for example, `FunctionData` slopes and breakpoints stored in a shared time
+series).
+"""
 _unwrap_for_param(::ParameterType, ts_elem, expected_axs) = ts_elem
 
 # For piecewise MarketBidCost-like data, the number of tranches can vary over time, so the
