@@ -121,7 +121,8 @@ end
 end
 
 # The reader joins every component that has the series name. An ambiguous component that no
-# model uses has two entries there. It must not write a row or stop the update.
+# model uses has two entries there if another component has a stored forecast. It must not
+# write a row or stop the update.
 @testset "An ambiguous component that no model uses does not stop the update" begin
     sys = static_psb_system(ED_SYSTEM_NAME)
     unused = first(sort!(collect(get_components(PowerLoad, sys)); by = get_name))
@@ -134,6 +135,12 @@ end
             24;
             scale = 9.0,
         ),
+    )
+    # A forecast that the model does not read, which makes the reader build its forecasts.
+    PSY.add_time_series!(
+        sys,
+        first(get_components(ThermalStandard, sys)),
+        forecast_from_static(static_series(unused, "max_active_power"), 24, 24),
     )
     template = hydro_thermal_template(
         NetworkModel(CopperPlateNetwork; use_slacks = true), ThermalBasicDispatch)
