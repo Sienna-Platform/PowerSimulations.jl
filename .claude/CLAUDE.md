@@ -122,7 +122,7 @@ The generic export entry point is `IOM.export_realized_outputs`, which calls `IO
 A must-run device has no meaningful `InitialTimeDurationOn`, so per-model IC values are dispatched (`_ic_value_is_missing(::Nothing) = true` / `::Any = false`), never `isa`-checked. `_ic_values_reconciled` (`src/simulation/simulation.jl`) treats all-missing as consistent, all-present as a numeric comparison, and a **mix** of missing/present across models as a real mismatch to report. Do not "fix" this by filtering out `nothing` — that would hide genuine cross-model disagreement.
 
 ### Unexported IOM surface
-Most of IOM's model-lifecycle accessors (`get_store`, `set_status!`, `get_output_dir`, `advance_execution_count!`, dataset functions, `ModelStoreParams`, `LOG_GROUP_SIMULATION_STORE`, `set_interval!`, …) are not exported. PSI imports them explicitly in `src/PowerSimulations.jl`. Add to that block; do not qualify at call sites and do not ask IOM to export them for PSI's sake.
+Most of IOM's model-lifecycle accessors (`get_store`, `set_status!`, `get_output_dir`, `advance_execution_count!`, dataset functions, `ModelStoreParams`, `LOG_GROUP_SIMULATION_STORE`, …) are not exported. PSI imports them explicitly in `src/PowerSimulations.jl`. Add to that block; do not qualify at call sites and do not ask IOM to export them for PSI's sake.
 
 ### IOM refuses simulation-owned models
 `IOM.OptimizationProblemOutputs(model)` errors with "Model Solved as part of a Simulation" when the model store is empty. That is by design: simulation results come from PSI's `SimulationStore`, never from the per-model store.
