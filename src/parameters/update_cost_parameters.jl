@@ -5,6 +5,19 @@
 _edits_in_place(container::OptimizationContainer) =
     !IOM.get_rebuild_model(IOM.get_settings(container))
 
+# An in-place update of a synchronized container adds the objective terms a second time.
+function _check_not_synchronized(
+    container::OptimizationContainer,
+    ::Type{T},
+) where {T <: ObjectiveFunctionParameter}
+    _edits_in_place(container) && is_synchronized(container) &&
+        error(
+            "Cannot update $(T) on a synchronized container; objective expressions would " *
+            "be re-augmented and double-counted",
+        )
+    return
+end
+
 function _update_parameter_values!(
     parameter_array::DenseAxisArray,
     ::T,
@@ -18,11 +31,7 @@ function _update_parameter_values!(
     time_steps = get_time_steps(get_optimization_container(model))
     horizon = time_steps[end]
     container = get_optimization_container(model)
-    _edits_in_place(container) && is_synchronized(container) &&
-        error(
-            "Cannot update $(T) on a synchronized container; objective expressions would " *
-            "be re-augmented and double-counted",
-        )
+    _check_not_synchronized(container, T)
     system = get_system(model)
     ts_type = get_default_time_series_type(container)
     # The build made rows only for components with the series; availability can change since.
@@ -67,11 +76,7 @@ function _update_service_cost_parameter_values!(
     time_steps = get_time_steps(get_optimization_container(model))
     horizon = time_steps[end]
     container = get_optimization_container(model)
-    _edits_in_place(container) && is_synchronized(container) &&
-        error(
-            "Cannot update $(T) on a synchronized container; objective expressions would " *
-            "be re-augmented and double-counted",
-        )
+    _check_not_synchronized(container, T)
     system = get_system(model)
     ts_type = get_default_time_series_type(container)
     for service_name in axes(parameter_array, 1)
@@ -339,8 +344,7 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon;
-        interval = get_interval(get_settings(model)),
+        horizon,
     )
     _update_scalar_cost_values!(param, raw_values, parameter_array, name)
     return
@@ -369,11 +373,12 @@ end
 _validate_window_curvature(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
 
 function _validate_window_curvature(
-    ::P,
+    ::AbstractPiecewiseLinearBreakpointParameter,
+    sense::IOM.AbstractPiecewiseLinearCostSense,
     component::PSY.Component,
     raw_values::AbstractVector{PSY.PiecewiseStepData},
-) where {P <: AbstractPiecewiseLinearBreakpointParameter}
-    POM._validate_pwl_cost_series(get_pwl_cost_sense(P), component, raw_values)
+)
+    validate_pwl_cost_series(sense, component, raw_values)
     return
 end
 
@@ -402,10 +407,9 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon;
-        interval = get_interval(get_settings(model)),
+        horizon,
     )
-    _validate_window_curvature(param, component, raw_values)
+    _validate_window_curvature(param, get_pwl_cost_sense(T), component, raw_values)
     _update_piecewise_cost_values!(
         param,
         get_pwl_cost_sense(T),
@@ -452,10 +456,9 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon;
-        interval = get_interval(get_settings(model)),
+        horizon,
     )
-    _validate_window_curvature(param, component, raw_values)
+    _validate_window_curvature(param, get_pwl_cost_sense(T), component, raw_values)
     _update_piecewise_cost_values!(
         param,
         get_pwl_cost_sense(T),
@@ -492,54 +495,30 @@ function _update_reserve_offer_values!(
     model::DecisionModel,
 ) where {T <: _AnyPiecewiseLinearParameter, D <: PSY.Component}
     container = get_optimization_container(model)
-    _edits_in_place(container) && is_synchronized(container) &&
-        error(
-            "Cannot update $(T) on a synchronized container; objective expressions would " *
-            "be re-augmented and double-counted",
-        )
+    _check_not_synchronized(container, T)
     initial_forecast_time = get_current_time(model)
     horizon = get_time_steps(container)[end]
     system = get_system(model)
-    sense = POM.ReserveOffer(service_name)
+    sense = ReserveOffer(service_name)
+    ts_type = get_default_time_series_type(container)
     for name in axes(parameter_array, 1)
         device = PSY.get_component(D, system, name)
         isnothing(device) && error(
             "Component $(D) named '$(name)' is no longer in the system; " *
             "cannot update parameter $(T)",
         )
-        raw_values = get_time_series_values!(
-            POM._reserve_offer_ts_type(PSY.get_operation_cost(device)),
+        raw_values = _reader_window(
             model,
+            ts_type,
             device,
             service_name,
             initial_forecast_time,
-            horizon;
-            interval = get_interval(get_settings(model)),
+            horizon,
         )
-        _validate_reserve_offer_curves(param, sense, device, raw_values)
+        _validate_window_curvature(param, sense, device, raw_values)
         # `set_service_bid!` stores every reserve offer in natural units.
         _update_piecewise_cost_values!(param, sense, container, raw_values,
             parameter_array, device, name, IS.NaturalUnit())
-    end
-    return
-end
-
-# The build checks only the first window, and a rebuild reuses these values unchecked.
-_validate_reserve_offer_curves(::AbstractPiecewiseLinearSlopeParameter, args...) = nothing
-
-function _validate_reserve_offer_curves(
-    ::AbstractPiecewiseLinearBreakpointParameter,
-    sense::POM.ReserveOffer,
-    device::PSY.Component,
-    raw_values::AbstractVector{PSY.PiecewiseStepData},
-)
-    for (t, value) in enumerate(raw_values)
-        IOM.validate_pwl_cost_data(sense, value) || throw(
-            ArgumentError(
-                "Reserve offer curve of $(nameof(typeof(device))) $(PSY.get_name(device)) " *
-                "for $(sense.service_name) is non-convex at time step $t",
-            ),
-        )
     end
     return
 end
@@ -664,8 +643,7 @@ function handle_variable_cost_parameter(
         component,
         ts_name,
         initial_forecast_time,
-        horizon;
-        interval = get_interval(get_settings(model)),
+        horizon,
     )
     _update_fuel_cost_values!(raw_values, parameter_array, name)
     return
