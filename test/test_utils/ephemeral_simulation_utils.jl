@@ -138,11 +138,10 @@ function hourly_series(sys, name, values; kwargs...)
     return IS.SingleTimeSeries(name, TimeArray(stamps, values); kwargs...)
 end
 
-function fuel_cost_system()
+function fuel_cost_system(prices = [1.0 + 0.1 * t for t in 1:168])
     sys = static_psb_system(UC_SYSTEM_NAME)
     unit = first(sort!(collect(get_components(ThermalStandard, sys)); by = get_name))
-    key = PSY.add_time_series!(
-        sys, unit, hourly_series(sys, "fuel_cost", [1.0 + 0.1 * t for t in 1:168]))
+    key = PSY.add_time_series!(sys, unit, hourly_series(sys, "fuel_cost", prices))
     cost = PSY.get_operation_cost(unit)
     PSY.set_operation_cost!(
         unit,
@@ -177,7 +176,7 @@ function parallel_line(line)
 end
 
 # A parallel circuit makes a reduced arc, so the rating update runs through the catalog.
-function branch_rating_system()
+function branch_rating_system(factors = [0.5 + 0.002 * t for t in 1:168])
     sys = static_psb_system(UC_SYSTEM_NAME)
     line = first(sort!(collect(get_components(Line, sys)); by = get_name))
     parallel = parallel_line(line)
@@ -190,7 +189,7 @@ function branch_rating_system()
         hourly_series(
             sys,
             "dynamic_line_rating",
-            [(0.5 + 0.002 * t) * rating for t in 1:168];
+            factors .* rating;
             PSB.natural_units("apparent_power", "MVA")...,
         ),
     )
@@ -211,6 +210,20 @@ function branch_rating_template()
             )),
     )
     return template
+end
+
+# A decision model and an emulator on one System, with the same template.
+function emulated_results(template, sys; rebuild_model = false)
+    model = named_decision_model(template(), sys, "ED", Hour(24), Hour(24))
+    emulator = EmulationModel(
+        template(), sys; name = "EM", optimizer = HiGHS_optimizer, resolution = Hour(1),
+        rebuild_model = rebuild_model, store_variable_names = true)
+    models =
+        SimulationModels(; decision_models = [model], emulation_model = emulator)
+    sequence = SimulationSequence(;
+        models = models, ini_cond_chronology = InterProblemChronology())
+    sim = run_simulation_case(models, sequence; steps = 2)
+    return get_emulation_problem_results(SimulationResults(sim))
 end
 
 # ---- Mixed data: forecasts for some components, static series for others ----------------

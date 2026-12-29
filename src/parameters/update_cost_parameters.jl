@@ -11,10 +11,10 @@ function _update_parameter_values!(
     parameter_multiplier::JuMPFloatArray,
     attributes::CostFunctionAttributes,
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {T <: ObjectiveFunctionParameter, V <: PSY.Component}
-    initial_forecast_time = get_current_time(model) # Function not well defined for DecisionModels
+    initial_forecast_time = get_current_time(model)
     time_steps = get_time_steps(get_optimization_container(model))
     horizon = time_steps[end]
     container = get_optimization_container(model)
@@ -60,7 +60,7 @@ function _update_service_cost_parameter_values!(
     parameter_multiplier::JuMPFloatArray,
     attributes::CostFunctionAttributes,
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {T <: ObjectiveFunctionParameter, V <: PSY.Service}
     initial_forecast_time = get_current_time(model)
@@ -326,7 +326,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -373,7 +373,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -420,7 +420,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -548,7 +548,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,

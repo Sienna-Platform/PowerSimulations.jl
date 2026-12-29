@@ -120,6 +120,52 @@ end
     end
 end
 
+@testset "An emulator updates the fuel cost, rebuild_model = $rebuild" for rebuild in
+                                                                           (false, true)
+    # The unit with the series is the cheapest on the first day and the dearest after it.
+    prices = [fill(0.1, 24); fill(100.0, 144)]
+    sys = fuel_cost_system(prices)
+    # Without minimum limits and free hydro, the price order alone sets the dispatch.
+    for unit in get_components(ThermalStandard, sys)
+        max_power = PSY.get_active_power_limits(unit, u"MW").max
+        PSY.set_active_power_limits!(unit, (min = 0.0u"MW", max = max_power * u"MW"))
+    end
+    function template()
+        thermal_only = POM.PowerOperationsProblemTemplate(
+            NetworkModel(CopperPlateNetwork; use_slacks = true))
+        set_device_model!(thermal_only, ThermalStandard, ThermalBasicDispatch)
+        set_device_model!(thermal_only, PowerLoad, StaticPowerLoad)
+        return thermal_only
+    end
+    out = emulated_results(template, sys; rebuild_model = rebuild)
+    price = read_realized_parameter(out, FuelCostParameter, ThermalStandard)
+    @test sort(price, :DateTime).value == prices[1:48]
+    unit = only(unique(price.name))
+    power = read_realized_variable(out, ActivePowerVariable, ThermalStandard)
+    dispatch = sort(filter(:name => ==(unit), power), :DateTime).value
+    max_power =
+        PSY.get_active_power_limits(
+            PSY.get_component(ThermalStandard, sys, unit), u"MW").max
+    @test dispatch ≈ [fill(max_power, 24); zeros(24)]
+end
+
+@testset "An emulator updates the branch rating series on a reduced network" begin
+    # A low rating puts the flow of the peak hours at the limit.
+    factors = [0.4 + 0.0005 * t for t in 1:168]
+    sys = branch_rating_system(factors)
+    out = emulated_results(branch_rating_template, sys)
+    line = first(sort!(collect(get_components(Line, sys)); by = get_name))
+    # The two parallel circuits are equal, so the arc rating is twice the member rating.
+    limit = 2.0 * PSY.get_rating(line, u"MVA") .* factors[1:48]
+    rating = read_realized_parameter(out, BranchRatingTimeSeriesParameter, Line)
+    @test sort(rating, :DateTime).value ≈ limit
+    flow = read_realized_expression(out, PSI.PTDFBranchFlow, Line)
+    arc_flow = sort(filter(:name => ==(only(unique(rating.name))), flow), :DateTime).value
+    @test all(abs.(arc_flow) .<= limit .+ 1e-6)
+    # The peak hours of the second day.
+    @test abs.(arc_flow)[34:47] ≈ limit[34:47]
+end
+
 # The reader joins every component that has the series name. An ambiguous component that no
 # model uses has two entries there if another component has a stored forecast. It must not
 # write a row or stop the update.

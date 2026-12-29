@@ -114,7 +114,7 @@ _reader_source(
     ::Type{<:PSY.ACTransmission},
     ::DenseAxisArray{<:Union{JuMP.VariableRef, Float64}},
     ::TimeSeriesAttributes{<:_ReaderSeries},
-    ::DecisionModel,
+    ::IOM.AbstractOptimizationModel,
 ) = nothing
 
 """
@@ -165,7 +165,7 @@ _read_reader!(reader::IS.StaticTimeSeriesReader, time) =
 # One component's window at `time`, one value per step of the horizon, from the model's
 # reader for its series. The reader reads once per step for every component it holds.
 function _reader_window(
-    model::DecisionModel,
+    model::IOM.AbstractOptimizationModel,
     ::Type{U},
     component::PSY.Component,
     ts_name::String,
@@ -173,9 +173,7 @@ function _reader_window(
     horizon::Int,
 ) where {U <: _ReaderSeries}
     reader = get_time_series_reader!(model, U, ts_name)
-    _read_reader!(reader, time)
-    window = IS.get_forecast_window(reader, IS.get_forecast_entry_index(reader, component))
-    return _window_steps(window, horizon)
+    return IOM.read_time_series_values!(reader, component, time, horizon)
 end
 
 _num_reader_groups(reader::IS.AbstractForecastReader) = IS.get_num_forecast_groups(reader)
@@ -283,7 +281,7 @@ function _update_parameter_values!(
     param::W,
     attributes::TimeSeriesAttributes{U},
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {
     T <: Union{JuMP.VariableRef, Float64},
