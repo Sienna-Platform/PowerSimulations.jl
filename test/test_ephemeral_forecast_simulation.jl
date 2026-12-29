@@ -144,9 +144,14 @@ end
     )
     template = hydro_thermal_template(
         NetworkModel(CopperPlateNetwork; use_slacks = true), ThermalBasicDispatch)
-    # A model that uses the component fails.
-    @test_throws IS.ConflictingInputsError named_decision_model(
-        template, sys, "ED", Hour(24), Hour(24))
+    # A model that uses the component fails at build.
+    model = named_decision_model(template, sys, "ED", Hour(24), Hour(24))
+    models = SimulationModels(; decision_models = [model])
+    sim = Simulation(; name = "ambiguous", steps = 1, models,
+        sequence = SimulationSequence(; models),
+        simulation_folder = mktempdir(; cleanup = true))
+    @test_throws IS.ConflictingInputsError build!(
+        sim; console_level = Logging.AboveMaxLevel)
     PSY.set_available!(unused, false)
     model = named_decision_model(template, sys, "ED", Hour(24), Hour(24))
     models = SimulationModels(; decision_models = [model])

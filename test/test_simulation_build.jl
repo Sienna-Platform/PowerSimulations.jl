@@ -455,8 +455,17 @@ end
 end
 
 @testset "Explicit model interval on a single forecast window" begin
-    # The system has no forecast at a 24 h interval, so the request cannot be honored.
-    @test_throws IS.ConflictingInputsError _single_window_simulation(; interval = Hour(24))
+    # The stored window does not have a 24 h interval. The model derives it from the
+    # SingleTimeSeries.
+    sim = _single_window_simulation(; interval = Hour(24))
+    @test build!(sim) == PSI.SimulationBuildStatus.BUILT
+    @test execute!(sim) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
+    results = get_decision_problem_results(SimulationResults(sim), "UC")
+    power = read_realized_variable(results, "ActivePowerVariable__ThermalStandard")
+    @test power.value ≈ [100.0 * (0.6 + 0.4 * sin(pi * h / 24)) for h in 0:23]
+
+    sim = _single_window_simulation(; steps = 2, interval = Hour(24))
+    @test_throws IS.ConflictingInputsError build!(sim)
 end
 
 function _emulator_resolution_simulation(; decision_system, emulator_system)
