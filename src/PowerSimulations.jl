@@ -127,7 +127,7 @@ import InfrastructureOptimizationModels:
     InitialConditionKey, is_time_variant, JuMPConstraintArray, JuMPFloatArray,
     JuMPVariableTensor, KiB,
     lookup_additional_axes, MiB, MILLISECONDS_IN_HOUR, ObjectiveFunctionParameter,
-    read_json, start_up_cost, TimeSeriesParameter, to_dataframe, UNSET_HORIZON,
+    read_json, TimeSeriesParameter, to_dataframe, UNSET_HORIZON,
     UNSET_INI_TIME, UNSET_INTERVAL, UNSET_RESOLUTION, unwrap_for_param
 import InfrastructureOptimizationModels:
     add_to_objective_variant_expression!, assign_maybe_broadcast!, fix_maybe_broadcast!

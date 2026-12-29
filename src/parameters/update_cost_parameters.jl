@@ -610,9 +610,6 @@ end
 _has_time_variant_fuel_cost(energy_input_curve::PSY.EnergyInputCurve) =
     is_time_variant(PSY.get_energy_input_cost_time_series(energy_input_curve))
 _has_time_variant_fuel_cost(::PSY.CostCurve) = false
-_has_time_variant_fuel_cost(cost::PSY.ThermalGenerationCost) =
-    _has_time_variant_fuel_cost(PSY.get_variable_operation_cost(cost))
-_has_time_variant_fuel_cost(::PSY.OperationalCost) = false
 
 function handle_variable_cost_parameter(
     ::FuelCostParameter,
@@ -659,7 +656,8 @@ function _update_fuel_cost_values!(raw_values, parameter_array, name)
 end
 
 # Mirror of the objective lines of the build step `add_pwl_cost_step!`: the PWL cost sense
-# gives the block variables, their keys and the sign, and the IOM hook writes the term.
+# gives the block variables, their keys and the sign, and `add_pwl_term_to_objective!`
+# writes the term.
 function update_variable_cost!(
     ::P,
     sense::IOM.AbstractPiecewiseLinearCostSense,
@@ -729,36 +727,30 @@ function _rewrite_variant_costs!(
     if has_container_key(container, StartupCostParameter, T)
         devices = _built_components(container, StartupCostParameter, T, system)
         for U in _cost_variable_types(container, StartupCostParameter, T)
-            IOM.add_start_up_cost!(container, U, devices, D)
+            POM.add_start_up_cost!(container, U, devices, D)
         end
     end
     if has_container_key(container, ShutdownCostParameter, T)
         devices = _built_components(container, ShutdownCostParameter, T, system)
         for U in _cost_variable_types(container, ShutdownCostParameter, T)
-            IOM.add_shut_down_cost!(container, U, devices, D)
+            POM.add_shut_down_cost!(container, U, devices, D)
         end
     end
-    # Cost at min and a fuel price both price the OnVariable term; write it once per device.
+    # A device can have both cost at min parameters; write its OnVariable term once.
     on_devices = T[]
-    for P in
-        (IncrementalCostAtMinParameter, DecrementalCostAtMinParameter, FuelCostParameter)
+    for P in (IncrementalCostAtMinParameter, DecrementalCostAtMinParameter)
         has_container_key(container, P, T) || continue
         append!(on_devices, _built_components(container, P, T, system))
     end
     unique!(on_devices)
-    filter!(d -> IOM.is_time_variant_proportional(PSY.get_operation_cost(d)), on_devices)
     if !isempty(on_devices) && has_container_key(container, OnVariable, T)
         POM.add_proportional_cost!(container, OnVariable, on_devices, D)
     end
     if has_container_key(container, FuelCostParameter, T)
-        for d in _built_components(container, FuelCostParameter, T, system)
-            op_cost = PSY.get_operation_cost(d)
-            _has_time_variant_fuel_cost(op_cost) || continue
-            energy_input_curve = PSY.get_variable_operation_cost(op_cost)
-            IOM._add_time_varying_fuel_variable_cost!(
-                container, ActivePowerVariable, d,
-                PSY.get_energy_input_cost_time_series(energy_input_curve))
-        end
+        devices = _built_components(container, FuelCostParameter, T, system)
+        IOM.add_linear_cost!(
+            Returns(IOM.ParameterRate(FuelCostParameter, 1.0)), container,
+            FuelConsumptionExpression, devices, D, FuelCostExpression)
     end
     return
 end
