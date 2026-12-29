@@ -897,7 +897,7 @@ end
 
 function _is_event_countdown_parameter_key(
     ::ParameterKey{T, U},
-) where {T <: ParameterType, U <: PSY.Component}
+) where {T <: ParameterType, U <: IS.InfrastructureSystemsComponent}
     return false
 end
 
