@@ -91,7 +91,7 @@ end
     transform_single_time_series!(sys_ed, Hour(1), Hour(1))
     for (sys, cost) in ((sys_uc, uc_cost), (sys_ed, ed_cost))
         pump = only(get_components(HydroPumpTurbine, sys))
-        set_active_power!(pump, 0.0u"SU")
+        set_active_power_setpoint!(pump, 0.0u"SU")
         set_active_power_limits!(pump, (min = 0.5u"SU", max = 2.0u"SU"))
         set_operation_cost!(pump, HydroGenerationCost(CostCurve(LinearCurve(cost)), 0.0))
     end

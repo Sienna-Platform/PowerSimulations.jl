@@ -400,15 +400,14 @@ forecast as an empty period."""
 function _single_window_system()
     sys = PSY.System(100.0)
     bus = PSY.ACBus(; number = 1, name = "bus1", available = true,
-        bustype = PSY.ACBusTypes.REF, angle = 0.0, magnitude = 1.0,
-        voltage_limits = (min = 0.9, max = 1.1), base_voltage = 230.0,
-        input_basis = u"CU")
+        bustype = PSY.ACBusTypes.REF, voltage_limits = (min = 0.9, max = 1.1),
+        base_voltage = 230.0, input_basis = u"CU")
     PSY.add_component!(sys, bus)
     PSY.add_component!(
         sys,
         PSY.ThermalStandard(; name = "gen1", available = true,
-            status = PSY.OperationalStates.ONLINE, bus, active_power = 1.0,
-            reactive_power = 0.0,
+            status = PSY.OperationalStates.ONLINE, bus, active_power_setpoint = 1.0,
+            reactive_power_setpoint = 0.0,
             rating = 2.0, active_power_limits = (min = 0.0, max = 2.0),
             reactive_power_limits = nothing, ramp_limits = nothing,
             operation_cost = PSY.ThermalGenerationCost(;
@@ -694,7 +693,8 @@ end
                 variable_operation_cost = EnergyInputCurve(
                     LinearCurve(0.0, 5.0),
                     PSY.MMBtu,
-                    3.0, u"USD" / PSY.MMBtu),
+                    3.0, u"USD" / PSY.MMBtu,
+                    PSY.EnergyInputType.FUEL),
                 fixed = get_fixed(cost),
                 start_up = get_start_up(cost),
                 shut_down = get_shut_down(cost),
@@ -767,7 +767,10 @@ end
     # The ED does not model Brighton, and starts Park City 50 MW above where the UC does.
     set_available!(get_component(ThermalStandard, sys_ed, "Brighton"), false)
     park_city = get_component(ThermalStandard, sys_ed, "Park City")
-    set_active_power!(park_city, (get_active_power(park_city, u"SU") + 0.5) * u"SU")
+    set_active_power_setpoint!(
+        park_city,
+        (get_active_power_setpoint(park_city, u"SU") + 0.5) * u"SU",
+    )
     # Ramp limits give the ED a DevicePower initial condition to compare with the UC's.
     # A third model without Park City must not hide the mismatch between the other two.
     sys_ed2 = PSB.build_system(PSITestSystems, "c_sys5_ed")
