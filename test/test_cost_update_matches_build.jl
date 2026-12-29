@@ -7,6 +7,8 @@ const _COST_EXPRESSIONS = (
     StartUpCostExpression,
     ShutDownCostExpression,
     FixedCostExpression,
+    VOMCostExpression,
+    FuelConsumptionExpression,
 )
 
 # The link rows hold the offset of the first breakpoint.
@@ -16,15 +18,26 @@ const _PWL_LINK_ROWS = (
     PiecewiseLinearBlockCostCurveConstraint,
 )
 
-# The width rows hold the block widths. Each key is (name, block, time step).
-const _PWL_WIDTH_ROWS = (
+# The sparse rows. The width rows hold the block widths, keyed (name, block, time step). The
+# reserve offer rows are keyed (service, name, time step), and the width rows add the block.
+const _PWL_SPARSE_ROWS = (
     PiecewiseLinearBlockIncrementalWidthConstraint,
     PiecewiseLinearBlockDecrementalWidthConstraint,
     PiecewiseLinearBlockCostCurveWidthConstraint,
     ReserveOfferBlockWidthConstraint,
+    ReserveOfferLinkingConstraint,
 )
 
-_named_terms(expr::JuMP.GenericQuadExpr) = _named_terms(expr.aff)
+function _named_terms(expr::JuMP.GenericQuadExpr)
+    terms = _named_terms(expr.aff)
+    for (c, a, b) in JuMP.quad_terms(expr)
+        if !iszero(c)
+            terms[join(sort!([JuMP.name(a), JuMP.name(b)]), " * ")] = c
+        end
+    end
+    return terms
+end
+
 function _named_terms(expr::JuMP.GenericAffExpr)
     terms = Dict{String, Float64}(
         JuMP.name(v) => c for (c, v) in JuMP.linear_terms(expr) if !iszero(c))
@@ -51,6 +64,44 @@ function _term_mismatches(a::Dict, b::Dict, label)
     return out
 end
 
+# The assigned entries of a dense container, keyed (name, time step). Only a device with an
+# offer curve has a link row.
+function _dense_entries(container, K, ::Type{T}) where {T}
+    PSI.has_container_key(container, K, T) || return Dict()
+    array = _dense_array(container, K, T)
+    return Dict(
+        (name, t) => array[name, t] for
+        name in axes(array, 1), t in axes(array, 2) if isassigned(array, name, t))
+end
+
+_dense_array(container, E::Type{<:IOM.ExpressionType}, T) =
+    PSI.get_expression(container, E, T)
+_dense_array(container, C::Type{<:IOM.ConstraintType}, T) =
+    PSI.get_constraint(container, C, T)
+
+function _sparse_entries(container, C, ::Type{T}) where {T}
+    PSI.has_container_key(container, C, T) || return Dict()
+    return PSI.get_constraint(container, C, T).data
+end
+
+# Compare the entries of two containers. An entry that only one model has is a mismatch.
+function _entry_mismatches(updated, fresh, terms, label)
+    out = String[]
+    for k in union(keys(updated), keys(fresh))
+        if !haskey(updated, k)
+            push!(out, "$(label)[$(k)]: missing in the updated model")
+        elseif !haskey(fresh, k)
+            push!(out, "$(label)[$(k)]: only in the updated model")
+        else
+            append!(
+                out,
+                _term_mismatches(terms(updated[k]), terms(fresh[k]), "$(label)[$(k)]"),
+            )
+        end
+    end
+    return out
+end
+
 function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T}) where {T}
     out = _term_mismatches(
         _named_terms(JuMP.objective_function(PSI.get_jump_model(updated))),
@@ -60,51 +111,34 @@ function _cost_mismatches(updated::DecisionModel, fresh::DecisionModel, ::Type{T
     c_up = PSI.get_optimization_container(updated)
     c_fr = PSI.get_optimization_container(fresh)
     for E in _COST_EXPRESSIONS
-        PSI.has_container_key(c_fr, E, T) || continue
-        e_up = PSI.get_expression(c_up, E, T)
-        e_fr = PSI.get_expression(c_fr, E, T)
-        for name in axes(e_fr, 1), t in axes(e_fr, 2)
-            append!(
-                out,
-                _term_mismatches(
-                    _named_terms(e_up[name, t]), _named_terms(e_fr[name, t]),
-                    "$(E)[$(name), $(t)]"),
-            )
-        end
+        append!(
+            out,
+            _entry_mismatches(
+                _dense_entries(c_up, E, T), _dense_entries(c_fr, E, T), _named_terms, E),
+        )
+    end
+    for C in _PWL_SPARSE_ROWS
+        append!(
+            out,
+            _entry_mismatches(
+                _sparse_entries(c_up, C, T), _sparse_entries(c_fr, C, T), _row_terms, C),
+        )
     end
     for C in _PWL_LINK_ROWS
-        PSI.has_container_key(c_fr, C, T) || continue
-        r_up = PSI.get_constraint(c_up, C, T)
-        r_fr = PSI.get_constraint(c_fr, C, T)
-        for name in axes(r_fr, 1), t in axes(r_fr, 2)
-            # Only a device with an offer curve has a row.
-            isassigned(r_fr, name, t) || continue
-            append!(
-                out,
-                _term_mismatches(
-                    _row_terms(r_up[name, t]), _row_terms(r_fr[name, t]),
-                    "$(C)[$(name), $(t)]"),
-            )
-        end
-    end
-    for C in _PWL_WIDTH_ROWS
-        PSI.has_container_key(c_fr, C, T) || continue
-        r_up = PSI.get_constraint(c_up, C, T)
-        r_fr = PSI.get_constraint(c_fr, C, T)
-        for key in eachindex(r_fr)
-            # A model that kept an older window's curve can lack a block of the new one.
-            if !haskey(r_up.data, key)
-                push!(out, "$(C)[$(key)]: missing in the updated model")
-                continue
-            end
-            append!(
-                out,
-                _term_mismatches(
-                    _row_terms(r_up[key]), _row_terms(r_fr[key]), "$(C)[$(key)]"),
-            )
-        end
+        append!(
+            out,
+            _entry_mismatches(
+                _dense_entries(c_up, C, T), _dense_entries(c_fr, C, T), _row_terms, C),
+        )
     end
     return out
+end
+
+function _built(make_model, sys, initial_time)
+    model = make_model(sys; initial_time = initial_time)
+    @test build!(model; output_dir = mktempdir(), console_level = Logging.Error) ==
+          PSI.ModelBuildStatus.BUILT
+    return model
 end
 
 """
@@ -123,10 +157,28 @@ function update_vs_fresh_build(make_model, sys, types::Type...)
     @test build!(sim; console_level = Logging.Error) == PSI.SimulationBuildStatus.BUILT
     @test execute!(sim; in_memory = true) == PSI.RunStatus.SUCCESSFULLY_FINALIZED
 
-    fresh = make_model(sys; initial_time = initial_times[2])
-    @test build!(fresh; output_dir = mktempdir(), console_level = Logging.Error) ==
-          PSI.ModelBuildStatus.BUILT
+    fresh = _built(make_model, sys, initial_times[2])
     return reduce(vcat, [_cost_mismatches(updated, fresh, T) for T in types])
+end
+
+"""
+Update one model in place to the windows A, B, A, B. Return the cost mismatches of each state
+against a fresh build of that window, and the differences between the two fresh builds.
+"""
+function repeated_update_vs_fresh_build(make_model, sys, types::Type...)
+    initial_times = collect(PSY.get_forecast_initial_times(sys))[1:2]
+    model = _built(make_model, sys, first(initial_times))
+    fresh = [_built(make_model, sys, t) for t in initial_times]
+    out = String[]
+    for (step, w) in enumerate((1, 2, 1, 2))
+        IOM.set_execution_count!(model, w - 1)
+        PSI.update_parameters!(model, PSI.SimulationState())
+        for T in types
+            append!(out, "update $(step): " .* _cost_mismatches(model, fresh[w], T))
+        end
+    end
+    between = reduce(vcat, [_cost_mismatches(fresh[1], fresh[2], T) for T in types])
+    return out, between
 end
 
 function _mbc_model(sys; initial_time, multistart = false)
@@ -139,6 +191,75 @@ _uc_model(sys; initial_time) = DecisionModel(
     test_template_unit_commitment(CopperPlateNetwork), sys; name = "UC",
     store_variable_names = true, optimizer = HiGHS_optimizer_small_gap,
     initial_time = initial_time)
+
+_reserve_offer_model(sys; initial_time) = DecisionModel(
+    _reserve_offer_template(), sys; name = "UC", store_variable_names = true,
+    optimizer = HiGHS_optimizer, initial_time = initial_time)
+
+# `first_value` in the first window and `later_value` in the later windows.
+function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
+    resolution = first(PSY.get_time_series_resolutions(sys))
+    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
+    data = OrderedDict{DateTime, Vector{T}}()
+    for (w, initial_time) in enumerate(PSY.get_forecast_initial_times(sys))
+        value = if w == 1
+            first_value
+        else
+            later_value
+        end
+        data[initial_time] = fill(value, horizon_count)
+    end
+    return Deterministic(; name = name, data = data, resolution = resolution,
+        interval = PSY.get_forecast_interval(sys))
+end
+
+# `add_startup_shutdown_ts_a!` changes only the constant term of the shut-down series. The
+# shut-down cost reads the proportional term.
+function _set_two_window_shutdown!(sys)
+    unit = get_component(ThermalStandard, sys, "Test Unit1")
+    key = add_time_series!(
+        sys,
+        unit,
+        _two_window_series(
+            sys, "two_window_shut_down", LinearFunctionData(0.5),
+            LinearFunctionData(1.5)),
+    )
+    cost = deepcopy(get_operation_cost(unit))
+    PSY.set_shut_down!(cost, TimeSeriesLinearCurve(key))
+    set_operation_cost!(unit, cost)
+    return
+end
+
+function _set_variable_cost!(unit, curve)
+    cost = deepcopy(get_operation_cost(unit))
+    PSY.set_variable_operation_cost!(cost, curve)
+    set_operation_cost!(unit, cost)
+    return
+end
+
+# The unit with the price series gets a VOM cost. A second unit gets a static quadratic cost
+# curve and a VOM cost. That curve is in money: a quadratic fuel curve next to a price series
+# does not build.
+function _fuel_vom_quadratic_system()
+    sys, series_unit, _, _ = fuel_cost_time_series_system()
+    series_cost = PSY.get_variable_operation_cost(get_operation_cost(series_unit))
+    _set_variable_cost!(
+        series_unit,
+        PSY.EnergyInputCurve(; value_curve = LinearCurve(0.0, 5.0),
+            energy_input_units = PSY.MMBtu,
+            energy_input_cost_time_series = PSY.get_energy_input_cost_time_series(
+                series_cost),
+            energy_input_cost_units = u"USD" / PSY.MMBtu, vom_cost = LinearCurve(2.0)),
+    )
+    static_unit = first(
+        g for g in get_components(ThermalStandard, sys) if
+        get_name(g) != get_name(series_unit))
+    _set_variable_cost!(
+        static_unit,
+        CostCurve(QuadraticCurve(0.01, 5.0, 0.0), IS.NaturalUnit(), LinearCurve(2.0)),
+    )
+    return sys
+end
 
 # Each window and each time step moves the slopes and the middle breakpoint, so an update
 # that keeps a value of the first window gives a mismatch.
@@ -224,7 +345,7 @@ end
 
 function _reserve_offer_template()
     template = POM.PowerOperationsProblemTemplate(
-        NetworkModel(CopperPlateNetworkModel; use_slacks = true))
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
     set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
     set_device_model!(template, PowerLoad, StaticPowerLoad)
     set_service_model!(template, ServiceModel(OnlineReserve{ReserveUp}, RangeReserve))
@@ -259,6 +380,7 @@ end
         sys = load_and_fix_system(PSITestSystems, "c_fixed_market_bid_cost")
         tweak_for_startup_shutdown!(sys)
         add_startup_shutdown_ts_a!(sys, true)
+        _set_two_window_shutdown!(sys)
         @test isempty(update_vs_fresh_build(_mbc_model, sys, ThermalStandard))
     end
 
@@ -266,6 +388,7 @@ end
         sys = load_and_fix_system(PSITestSystems, "c_fixed_market_bid_cost")
         tweak_for_startup_shutdown!(sys)
         add_startup_shutdown_ts_a!(sys, true)
+        _set_two_window_shutdown!(sys)
         PSY.set_commitment_mode!(
             get_component(ThermalStandard, sys, "Test Unit1"), PSY.CommitmentModes.MUST_RUN,
         )
@@ -301,7 +424,7 @@ end
     end
 
     @testset "Time-series reserve demand curves" begin
-        sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
         static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
         _add_ts_ordc!(sys, "ORDC_TS1", static_ordc;
             incrs_x = (0.03, 0.13, 0.07), incrs_y = (0.03, 0.13, 0.07))
@@ -326,13 +449,10 @@ end
         _set_plain_ts_cost_curve!(sys, get_component(ThermalStandard, sys, "Park City"))
         @test isempty(update_vs_fresh_build(_plain_dispatch_model, sys, ThermalStandard))
 
-        # `_cost_mismatches` skips a missing container, so check that the build adds them.
-        model = _plain_dispatch_model(
-            sys;
-            initial_time = first(PSY.get_forecast_initial_times(sys)),
-        )
-        @test build!(model; output_dir = mktempdir(), console_level = Logging.Error) ==
-              PSI.ModelBuildStatus.BUILT
+        # `_cost_mismatches` skips a container only if both models lack it, so check that
+        # the build adds them.
+        model = _built(
+            _plain_dispatch_model, sys, first(PSY.get_forecast_initial_times(sys)))
         container = PSI.get_optimization_container(model)
         for C in (
             PiecewiseLinearBlockCostCurveConstraint,
@@ -344,14 +464,76 @@ end
             container, PiecewiseLinearBlockIncrementalOfferConstraint, ThermalStandard)
     end
 
+    @testset "Repeated updates to the windows A, B, A, B" begin
+        function check(make_model, sys, T)
+            mismatches, between = repeated_update_vs_fresh_build(make_model, sys, T)
+            @test isempty(mismatches)
+            # Flat data would pass the check above.
+            @test !isempty(between)
+            return between
+        end
+        offers = build_sys_incr(true, true, true; create_extra_tranches = true)
+        check(_mbc_model, offers, ThermalStandard)
+        check(_mbc_model, build_sys_decr2(true, true, true), InterruptiblePowerLoad)
+
+        startup = load_sys_incr()
+        add_startup_shutdown_ts_a!(startup, true)
+        _set_two_window_shutdown!(startup)
+        between = check(_mbc_model, startup, ThermalStandard)
+        @test any(startswith("ShutDownCostExpression"), between)
+
+        fuel = _fuel_vom_quadratic_system()
+        model = _built(_uc_model, fuel, first(PSY.get_forecast_initial_times(fuel)))
+        vom = PSI.get_expression(
+            PSI.get_optimization_container(model), VOMCostExpression, ThermalStandard)
+        @test any(!isempty(_named_terms(e)) for e in vom)
+        objective = JuMP.objective_function(PSI.get_jump_model(model))
+        @test !isempty(collect(JuMP.quad_terms(objective)))
+        check(_uc_model, fuel, ThermalStandard)
+
+        # The offers have 2 blocks in the first window and 3 in the second.
+        reserves =
+            deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+        reserve = get_component(OnlineReserve{ReserveUp}, reserves, "Reserve1")
+        _add_window_reserve_offers!(reserves, reserve)
+        check(_reserve_offer_model, reserves, ThermalStandard)
+    end
+
+    # The comparison must see each of these differences between two equal models.
+    @testset "The comparison reports differences" begin
+        x = JuMP.@variable(JuMP.Model(), base_name = "x")
+        @test length(
+            _term_mismatches(
+                _named_terms(1.0 * x * x), _named_terms(2.0 * x * x), "quad"),
+        ) == 1
+
+        sys = build_sys_incr(true, true, true)
+        t0 = first(PSY.get_forecast_initial_times(sys))
+        updated, fresh = _built(_mbc_model, sys, t0), _built(_mbc_model, sys, t0)
+        mismatches() = _cost_mismatches(updated, fresh, ThermalStandard)
+        @test isempty(mismatches())
+
+        container = PSI.get_optimization_container(updated)
+        vom = PSI.get_expression(container, VOMCostExpression, ThermalStandard)
+        entry = vom[first(axes(vom, 1)), 1]
+        JuMP.add_to_expression!(entry, 1.0)
+        @test occursin("VOMCostExpression", only(mismatches()))
+        JuMP.add_to_expression!(entry, -1.0)
+
+        widths = PSI.get_constraint(
+            container, PiecewiseLinearBlockIncrementalWidthConstraint, ThermalStandard)
+        jump_model = PSI.get_jump_model(updated)
+        extra = JuMP.@variable(jump_model, base_name = "extra_block", lower_bound = 0.0)
+        widths[("extra", 9, 1)] = JuMP.@constraint(jump_model, extra <= 0.0)
+        @test occursin("only in the updated model", only(mismatches()))
+    end
+
     @testset "Per-device reserve offers that vary by window" begin
-        sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
         reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
         @test !isempty(_add_window_reserve_offers!(sys, reserve))
-        offer_model(s; initial_time) = DecisionModel(
-            _reserve_offer_template(), s; name = "UC", store_variable_names = true,
-            optimizer = HiGHS_optimizer, initial_time = initial_time)
-        @test isempty(update_vs_fresh_build(offer_model, sys, ThermalStandard))
+        @test isempty(
+            update_vs_fresh_build(_reserve_offer_model, sys, ThermalStandard))
 
         # A model that rebuilds reads the updated values, and the store writes them.
         initial_time = first(PSY.get_forecast_initial_times(sys))
@@ -369,28 +551,11 @@ end
     end
 end
 
-# `first_value` in the first window and `later_value` in the later windows.
-function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
-    resolution = first(PSY.get_time_series_resolutions(sys))
-    horizon_count = IS.get_horizon_count(PSY.get_forecast_horizon(sys), resolution)
-    data = OrderedDict{DateTime, Vector{T}}()
-    for (w, initial_time) in enumerate(PSY.get_forecast_initial_times(sys))
-        value = if w == 1
-            first_value
-        else
-            later_value
-        end
-        data[initial_time] = fill(value, horizon_count)
-    end
-    return Deterministic(; name = name, data = data, resolution = resolution,
-        interval = PSY.get_forecast_interval(sys))
-end
-
 _add_two_window_series!(sys, unit, first_curve, later_curve) = add_time_series!(
     sys, unit, _two_window_series(sys, "two_window_offer", first_curve, later_curve))
 
 function _two_window_offer_system(first_curve, later_curve)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = get_component(ThermalStandard, sys, "Park City")
     add_mbc!(sys, make_selector(ThermalStandard, "Park City"))
     key = _add_two_window_series!(sys, unit, first_curve, later_curve)
@@ -405,7 +570,7 @@ end
 
 # The same two windows as a plain time series CostCurve of Park City.
 function _two_window_plain_system(first_curve, later_curve)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = get_component(ThermalStandard, sys, "Park City")
     _set_plain_cost_curve!(
         unit,
@@ -490,7 +655,7 @@ end
 end
 
 @testset "Fuel cost update reads the series at the model's interval" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc")
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = get_component(ThermalStandard, sys, "Park City")
     key = add_time_series!(sys, unit, _two_window_series(sys, "fuel_cost", 3.0, 5.0))
     _add_12_hour_series!(sys, unit, "fuel_cost", 9.0)
@@ -511,7 +676,7 @@ end
 
 # A built model whose demand curve reserve moves to `later_curve` in the second window.
 function _two_window_ordc_model(later_curve)
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     static_ordc = first(get_components(PSY.has_demand_curve, PSY.OnlineReserve, sys))
     ordc = OnlineReserve{ReserveUp}(;
         name = "ORDC_TS", available = true, time_frame = PSY.get_time_frame(static_ordc))
@@ -538,7 +703,7 @@ end
 end
 
 @testset "In-place reserve offer update checks the curvature of each new window" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
     _add_window_reserve_offers!(sys, reserve;
         later = p -> PiecewiseStepData([0.0, 50.0, 100.0], [2p, p]))
@@ -552,7 +717,7 @@ end
 end
 
 @testset "Repeated in-place reserve offer updates keep only the current slope" begin
-    sys = PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
     reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
     # Slopes 10 and 15 in the first window, then 20, 30 and 40.
     units = _add_window_reserve_offers!(sys, reserve;
