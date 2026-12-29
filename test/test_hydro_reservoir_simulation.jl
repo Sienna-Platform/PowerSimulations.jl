@@ -223,7 +223,7 @@ const _PUMP_GENERATION_COSTS = (1.0e4, 0.0)
     )
     transform_single_time_series!(sys, Hour(24), Hour(24))
     pump = only(get_components(HydroPumpTurbine, sys))
-    set_active_power!(pump, 0.0u"SU")
+    set_active_power_setpoint!(pump, 0.0u"SU")
     set_active_power_limits!(pump, (min = 0.5u"SU", max = 2.0u"SU"))
     set_operation_cost!(
         pump,

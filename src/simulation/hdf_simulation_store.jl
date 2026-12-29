@@ -495,18 +495,13 @@ function _read_result(
     index::EmulationModelIndexType,
 )
     !isopen(store) && throw(ArgumentError("store must be opened prior to reading"))
-    model_params = get_emulation_model_params(store)
-
-    if index > model_params.num_executions
-        throw(
-            ArgumentError(
-                "index = $index cannot be larger than $(model_params.num_executions)",
-            ),
-        )
-    end
-
     dataset = _get_em_dataset(store, key)
     dset = dataset.values
+
+    if index > size(dset, 1)
+        throw(ArgumentError("index = $index cannot be larger than $(size(dset, 1))"))
+    end
+
     # Uncomment for performance checking
     num_dims = ndims(dset)
     if num_dims == 2
