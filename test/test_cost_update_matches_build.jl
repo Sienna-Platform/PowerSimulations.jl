@@ -265,35 +265,10 @@ function _fuel_vom_quadratic_system(
     return sys
 end
 
-# Each window and each time step moves the slopes and the middle breakpoint, so an update
-# that keeps a value of the first window gives a mismatch.
-function _set_plain_ts_cost_curve!(sys, unit)
-    limits = PSY.get_active_power_limits(unit, u"NU")
-    span = limits.max - limits.min
-    ts = make_deterministic_ts(
-        sys,
-        "plain_cost_curve",
-        PiecewiseStepData([limits.min, limits.min + 0.3 * span, limits.max], [20.0, 30.0]),
-        (0.0, 0.001 * span, 0.01 * span),
-        (0.0, 0.1, 1.0);
-        override_min_x = limits.min,
-        override_max_x = limits.max,
-    )
-    key = add_time_series!(sys, unit, ts)
-    _set_plain_cost_curve!(unit, key)
-    return
-end
-
-function _set_plain_cost_curve!(unit, key)
-    cost = deepcopy(get_operation_cost(unit))
-    PSY.set_variable_operation_cost!(
-        cost, make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
-    set_operation_cost!(unit, cost)
-    return
-end
-
-# A plain time series curve from zero or the minimum, with a series for the cost at its start.
-function _set_committed_ts_curve!(sys, unit, slopes)
+# A plain time series curve with a series for the cost at its start. Each window and each
+# time step moves the slopes and the middle breakpoint, so an update that keeps a value of
+# the first window gives a mismatch.
+function _set_plain_ts_cost_curve!(sys, unit, slopes = [20.0, 30.0])
     limits = _power_range(unit)
     span = limits.max - limits.min
     ts = make_deterministic_ts(
@@ -594,7 +569,7 @@ end
                 [150.0, 5.0]),
         )
             sys = deepcopy(PSB.build_system(PSITestSystems, system))
-            _set_committed_ts_curve!(sys, get_component(T, sys, name), slopes)
+            _set_plain_ts_cost_curve!(sys, get_component(T, sys, name), slopes)
             make_model =
                 _recurrent_model((ThermalStandard, ThermalBasicUnitCommitment), (T, F))
             mismatches, between = repeated_update_vs_fresh_build(make_model, sys, T)
@@ -605,7 +580,7 @@ end
 
     @testset "Time-series cost of the served load of PowerLoadShift" begin
         sys, load = _build_shiftable_load_system()
-        _set_committed_ts_curve!(sys, load, [150.0, 120.0])
+        _set_plain_ts_cost_curve!(sys, load, [150.0, 120.0])
         make_model = _recurrent_model(
             (ThermalStandard, ThermalBasicDispatch),
             (ShiftablePowerLoad, PowerLoadShift))
@@ -768,10 +743,8 @@ end
 function _two_window_plain_system(first_curve, later_curve)
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
     unit = get_component(ThermalStandard, sys, "Park City")
-    _set_plain_cost_curve!(
-        unit,
-        _add_two_window_series!(sys, unit, first_curve, later_curve),
-    )
+    key = _add_two_window_series!(sys, unit, first_curve, later_curve)
+    _set_variable_cost!(unit, make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
     return sys
 end
 
