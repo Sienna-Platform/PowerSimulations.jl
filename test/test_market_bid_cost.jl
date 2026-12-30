@@ -187,8 +187,8 @@ function cost_due_to_time_varying_startup_shutdown(
             # qualifies; the interior hourly timestamps in `timestamps` do not, since only
             # as many windows exist as simulation steps (`add_startup_shutdown_ts_a!`/`_b!`
             # mirror the system's own forecast window count). So resolve the whole
-            # `horizon_count`-long window in one read at `step_dt`, exactly like
-            # `handle_variable_cost_parameter` does, rather than one call per timestamp.
+            # `horizon_count`-long window in one read at `step_dt`, as the
+            # parameter update does, rather than one call per timestamp.
             horizon_count = length(timestamps)
             startup_ts_values =
                 PSY.StartUpStages.(
@@ -552,15 +552,8 @@ for decremental in (false, true)
 end
 
 @testset "MarketBidCost block-width update is independent of device base power" begin
-    # `add_pwl_cost_step!` (IOM) builds each block-width constraint in system
-    # per-unit; `_update_pwl_width_constraint!` (PSI `update_cost_parameters.jl`) must set
-    # its RHS the same way between solves. The underlying conversion (`NaturalUnit` ->
-    # `SystemBaseUnit`) is defined to depend only on system base power, never on device
-    # base power (`IS.relative_units.jl`: `_cost_coeff_ratio(::NaturalUnit,
-    # ::SystemBaseUnit, sb, _) = sb`), so two systems differing ONLY in "Test Unit1"'s
-    # device base power must land on bit-identical width RHS values after the
-    # between-step update. A real base-mismatch bug in the update path would show up here
-    # as a difference between the two.
+    # A block width is in system per-unit. It does not depend on the device base power, so
+    # two systems that differ only in that base must have equal widths after the update.
     device_to_formulation = FormulationDict(ThermalStandard => ThermalBasicUnitCommitment)
 
     # Fixture default: device base power (140) != system base power (100).

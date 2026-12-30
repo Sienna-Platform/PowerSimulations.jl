@@ -28,10 +28,13 @@ function update_parameters!(
             update_parameter_values!(model, key, simulation_state)
         end
     end
-    if _edits_in_place(container) && !is_synchronized(container)
+    if _edits_in_place(container)
         rewrite_variant_costs!(model)
-        update_objective_function!(container)
-        set_synchronized_status!(get_objective_expression(container), true)
+        objective = get_objective_expression(container)
+        if IOM.has_variant_terms(objective) || !is_synchronized(container)
+            update_objective_function!(container)
+            set_synchronized_status!(objective, true)
+        end
     end
     return
 end

@@ -36,36 +36,6 @@ function _set_time_series_row!(
     return
 end
 
-function _set_param_value!(
-    param::JuMPVariableTensor,
-    value::Union{T, AbstractVector{T}},
-    name::String,
-    t::Int,
-) where {T <: ValidDataParamEltypes}
-    fix_maybe_broadcast!(param, value, (name, t))
-    return
-end
-
-function _set_param_value!(
-    param::DenseAxisArray{T, 2},
-    value::T,
-    name::String,
-    t::Int,
-) where {T <: ValidDataParamEltypes}
-    param[name, t] = value
-    return
-end
-
-function _set_param_value!(
-    param::DenseAxisArray{T},
-    value::Union{T, AbstractVector{T}},
-    name::String,
-    t::Int,
-) where {T <: ValidDataParamEltypes}
-    assign_maybe_broadcast!(param, value, (name, t))
-    return
-end
-
 function _update_parameter_values!(
     parameter_array::DenseAxisArray{T},
     param::W,
@@ -727,54 +697,6 @@ IOM.update_container_parameter_values!(
     ::ParameterKey{<:POM.ComponentStatusParameter, <:PSY.Device},
     ::DatasetContainer{InMemoryDataset},
 ) = nothing
-
-function IOM.update_container_parameter_values!(
-    optimization_container::OptimizationContainer,
-    model::IOM.AbstractOptimizationModel,
-    key::ParameterKey{T, U},
-    input::DatasetContainer{InMemoryDataset},
-) where {T <: ObjectiveFunctionParameter, U <: PSY.Component}
-    # Note: Do not instantite a new key here because it might not match the param keys in the container
-    # if the keys have strings in the meta fields
-    parameter_array = get_parameter_array(optimization_container, key)
-    # Multiplier is only needed for the objective function since `_update_parameter_values!` also updates the objective function
-    parameter_multiplier = get_parameter_multiplier_array(optimization_container, key)
-    parameter_attributes = get_parameter_attributes(optimization_container, key)
-    _update_parameter_values!(
-        parameter_array,
-        T(),
-        parameter_multiplier,
-        parameter_attributes,
-        U,
-        model,
-        input,
-    )
-    return
-end
-
-function IOM.update_container_parameter_values!(
-    optimization_container::OptimizationContainer,
-    model::IOM.AbstractOptimizationModel,
-    key::ParameterKey{T, U},
-    input::DatasetContainer{InMemoryDataset},
-) where {T <: ObjectiveFunctionParameter, U <: PSY.Service}
-    # Note: Do not instantiate a new key here because it might not match the param keys in the container
-    # if the keys have strings in the meta fields
-    parameter_array = get_parameter_array(optimization_container, key)
-    # Multiplier is only needed for the objective function since `_update_parameter_values!` also updates the objective function
-    parameter_multiplier = get_parameter_multiplier_array(optimization_container, key)
-    parameter_attributes = get_parameter_attributes(optimization_container, key)
-    _update_service_cost_parameter_values!(
-        parameter_array,
-        T(),
-        parameter_multiplier,
-        parameter_attributes,
-        U,
-        model,
-        input,
-    )
-    return
-end
 
 function IOM.update_container_parameter_values!(
     optimization_container::OptimizationContainer,

@@ -149,6 +149,49 @@ end
     @test dispatch ≈ [fill(max_power, 24); zeros(24)]
 end
 
+@testset "An emulator updates a time series offer" begin
+    sys = static_psb_system(UC_SYSTEM_NAME)
+    # Without minimum limits, the price order alone sets the dispatch. Sundance can serve
+    # the full load.
+    for thermal in get_components(ThermalStandard, sys)
+        max_power = PSY.get_active_power_limits(thermal, u"MW").max
+        PSY.set_active_power_limits!(thermal, (min = 0.0u"MW", max = max_power * u"MW"))
+    end
+    unit = get_component(ThermalStandard, sys, "Sundance")
+    max_power = PSY.get_active_power_limits(unit, u"MW").max
+    series(name, values) = PSY.add_time_series!(sys, unit, hourly_series(sys, name, values))
+    offer(name, x_max, prices) = PSY.make_market_bid_ts_curve(
+        series(name, [PiecewiseStepData([0.0, x_max], [p]) for p in prices]),
+        nothing,
+        IS.NaturalUnit(),
+    )
+    zero_cost = fill(LinearFunctionData(0.0), 168)
+    # The unit is the cheapest on the first day and the dearest after it.
+    PSY.set_operation_cost!(
+        unit,
+        PSY.MarketBidTimeSeriesCost(;
+            minimum_energy_offer = TimeSeriesLinearCurve(series("minimum", zero_cost)),
+            start_up = series("start_up", fill((0.0, 0.0, 0.0), 168)),
+            shut_down = TimeSeriesLinearCurve(series("shut_down", zero_cost)),
+            incremental_offer_curves = offer(
+                "offer", max_power, [fill(0.01, 24); fill(1000.0, 144)]),
+            decremental_offer_curves = offer("bid", 0.0, zeros(168)),
+        ),
+    )
+    function template()
+        thermal_only = POM.PowerOperationsProblemTemplate(
+            NetworkModel(CopperPlateNetwork; use_slacks = true))
+        set_device_model!(thermal_only, ThermalStandard, ThermalBasicDispatch)
+        set_device_model!(thermal_only, PowerLoad, StaticPowerLoad)
+        return thermal_only
+    end
+    out = emulated_results(template, sys)
+    power = read_realized_variable(out, ActivePowerVariable, ThermalStandard)
+    dispatch = sort(filter(:name => ==(get_name(unit)), power), :DateTime).value
+    @test all(>(0.0), dispatch[1:24])
+    @test all(iszero, dispatch[25:48])
+end
+
 @testset "An emulator updates the branch rating series on a reduced network" begin
     # A low rating puts the flow of the peak hours at the limit.
     factors = [0.4 + 0.0005 * t for t in 1:168]

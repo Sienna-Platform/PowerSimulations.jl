@@ -196,6 +196,9 @@ _reserve_offer_model(sys; initial_time) = DecisionModel(
     _reserve_offer_template(), sys; name = "UC", store_variable_names = true,
     optimizer = HiGHS_optimizer, initial_time = initial_time)
 
+# A logical unit and its helpers, from the tests of PowerOperationsModels.
+include(joinpath(pkgdir(POM), "test", "test_utils", "logical_unit_systems.jl"))
+
 # `first_value` in the first window and `later_value` in the later windows.
 function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
     resolution = first(PSY.get_time_series_resolutions(sys))
@@ -215,14 +218,14 @@ end
 
 # `add_startup_shutdown_ts_a!` changes only the constant term of the shut-down series. The
 # shut-down cost reads the proportional term.
-function _set_two_window_shutdown!(sys)
+function _set_two_window_shutdown!(sys; later = 1.5)
     unit = get_component(ThermalStandard, sys, "Test Unit1")
     key = add_time_series!(
         sys,
         unit,
         _two_window_series(
             sys, "two_window_shut_down", LinearFunctionData(0.5),
-            LinearFunctionData(1.5)),
+            LinearFunctionData(later)),
     )
     cost = deepcopy(get_operation_cost(unit))
     PSY.set_shut_down!(cost, TimeSeriesLinearCurve(key))
@@ -352,6 +355,75 @@ function _reserve_offer_template()
     return template
 end
 
+_add_two_window_series!(sys, unit, first_curve, later_curve) = add_time_series!(
+    sys, unit, _two_window_series(sys, "two_window_offer", first_curve, later_curve))
+
+function _set_two_window_offer!(sys, unit, first_curve, later_curve)
+    add_mbc!(sys, make_selector(typeof(unit), get_name(unit)))
+    key = _add_two_window_series!(sys, unit, first_curve, later_curve)
+    set_operation_cost!(
+        unit,
+        to_market_bid_ts_cost(sys, unit, get_operation_cost(unit);
+            new_incremental_offer_curves = make_market_bid_ts_curve(
+                key, nothing, IS.NaturalUnit())),
+    )
+    return
+end
+
+function _two_window_offer_system(first_curve, later_curve)
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+    _set_two_window_offer!(
+        sys, get_component(ThermalStandard, sys, "Park City"), first_curve, later_curve)
+    return sys
+end
+
+# The storage sells and buys with offers that have new prices and new widths in the second
+# window.
+function _two_window_storage_system()
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_bat"))
+    unit = only(get_components(EnergyReservoirStorage, sys))
+    add_mbc!(
+        sys, make_selector(EnergyReservoirStorage, get_name(unit)); decremental = true)
+    sides = (
+        ("offer", PiecewiseStepData([0.0, 20.0, 50.0], [30.0, 40.0]),
+            PiecewiseStepData([0.0, 30.0, 50.0], [35.0, 50.0])),
+        ("bid", PiecewiseStepData([0.0, 20.0, 50.0], [25.0, 15.0]),
+            PiecewiseStepData([0.0, 30.0, 50.0], [20.0, 10.0])),
+    )
+    curves = map(sides) do (name, first_curve, later_curve)
+        key = add_time_series!(
+            sys, unit, _two_window_series(sys, name, first_curve, later_curve))
+        return make_market_bid_ts_curve(key, nothing, IS.NaturalUnit())
+    end
+    set_operation_cost!(
+        unit,
+        to_market_bid_ts_cost(sys, unit, get_operation_cost(unit);
+            new_incremental_offer_curves = curves[1],
+            new_decremental_offer_curves = curves[2]),
+    )
+    return sys
+end
+
+function _storage_model(sys; initial_time)
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    set_device_model!(template, EnergyReservoirStorage, StorageDispatchWithReserves)
+    return DecisionModel(template, sys; name = "UC", store_variable_names = true,
+        optimizer = HiGHS_optimizer, initial_time = initial_time)
+end
+
+function _logical_model(sys; initial_time)
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalBasicDispatch)
+    set_device_model!(template, PSY.LogicalGenerationUnit, LogicalUnitBasicDispatch)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    return DecisionModel(template, sys; name = "ED", store_variable_names = true,
+        optimizer = HiGHS_optimizer, initial_time = initial_time)
+end
+
 @testset "Cost update matches a fresh build" begin
     @testset "Time-series offer at 5-minute resolution" begin
         sys = load_and_fix_system(PSITestSystems, "c_sys5_ed")
@@ -421,6 +493,16 @@ end
         PSY.set_commitment_mode!(
             get_component(SEL_INCR, sys), PSY.CommitmentModes.MUST_RUN)
         @test isempty(update_vs_fresh_build(_mbc_model, sys, ThermalStandard))
+    end
+
+    @testset "A cost that is zero in one window" begin
+        sys = load_sys_incr()
+        add_startup_shutdown_ts_a!(sys, true)
+        _set_two_window_shutdown!(sys; later = 0.0)
+        mismatches, between =
+            repeated_update_vs_fresh_build(_mbc_model, sys, ThermalStandard)
+        @test isempty(mismatches)
+        @test any(startswith("ShutDownCostExpression"), between)
     end
 
     @testset "Time-series reserve demand curves" begin
@@ -497,6 +579,32 @@ end
         reserve = get_component(OnlineReserve{ReserveUp}, reserves, "Reserve1")
         _add_window_reserve_offers!(reserves, reserve)
         check(_reserve_offer_model, reserves, ThermalStandard)
+
+        must_run = build_sys_incr(true, true, true)
+        PSY.set_commitment_mode!(
+            get_component(SEL_INCR, must_run), PSY.CommitmentModes.MUST_RUN)
+        check(_mbc_model, must_run, ThermalStandard)
+    end
+
+    @testset "Time-series offers on the two sides of a storage" begin
+        sys = _two_window_storage_system()
+        mismatches, between = repeated_update_vs_fresh_build(
+            _storage_model, sys, EnergyReservoirStorage)
+        @test isempty(mismatches)
+        @test any(startswith("objective"), between)
+    end
+
+    @testset "Time-series offer on a logical unit" begin
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
+        replace_thermals_with_logical_units!(sys; names = ("Park City",))
+        _set_two_window_offer!(
+            sys, get_component(PSY.LogicalGenerationUnit, sys, "Park City"),
+            PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0]),
+            PiecewiseStepData([0.0, 80.0, 170.0], [15.0, 30.0]))
+        mismatches, between = repeated_update_vs_fresh_build(
+            _logical_model, sys, PSY.LogicalGenerationUnit)
+        @test isempty(mismatches)
+        @test !isempty(between)
     end
 
     # The comparison must see each of these differences between two equal models.
@@ -551,23 +659,6 @@ end
     end
 end
 
-_add_two_window_series!(sys, unit, first_curve, later_curve) = add_time_series!(
-    sys, unit, _two_window_series(sys, "two_window_offer", first_curve, later_curve))
-
-function _two_window_offer_system(first_curve, later_curve)
-    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
-    unit = get_component(ThermalStandard, sys, "Park City")
-    add_mbc!(sys, make_selector(ThermalStandard, "Park City"))
-    key = _add_two_window_series!(sys, unit, first_curve, later_curve)
-    set_operation_cost!(
-        unit,
-        to_market_bid_ts_cost(sys, unit, get_operation_cost(unit);
-            new_incremental_offer_curves = make_market_bid_ts_curve(
-                key, nothing, IS.NaturalUnit())),
-    )
-    return sys
-end
-
 # The same two windows as a plain time series CostCurve of Park City.
 function _two_window_plain_system(first_curve, later_curve)
     sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"))
@@ -590,6 +681,154 @@ function _no_min_model(sys; rebuild_model = false)
           PSI.ModelBuildStatus.BUILT
     IOM.advance_execution_count!(model)
     return model
+end
+
+@testset "The VOM cost of a time-series offer enters the model one time" begin
+    sys = _two_window_offer_system(
+        PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0]),
+        PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0]))
+    unit = get_component(ThermalStandard, sys, "Park City")
+    cost = deepcopy(get_operation_cost(unit))
+    offer = PSY.get_incremental_offer_curves(cost)
+    PSY.set_incremental_offer_curves!(
+        cost,
+        CostCurve(PSY.get_value_curve(offer), PSY.get_power_units(offer), LinearCurve(7.0)),
+    )
+    set_operation_cost!(unit, cost)
+
+    model = _no_min_model(sys)
+    power = PSI.get_variable(
+        PSI.get_optimization_container(model), ActivePowerVariable, ThermalStandard)
+    vom_coefficient() = JuMP.coefficient(
+        JuMP.objective_function(PSI.get_jump_model(model)), power["Park City", 1])
+    # 7 USD/MWh on a system base of 100 MVA and steps of one hour.
+    @test vom_coefficient() ≈ 700.0
+    for _ in 1:2
+        PSI.update_parameters!(model, PSI.SimulationState())
+        @test vom_coefficient() ≈ 700.0
+    end
+end
+
+@testset "A FixedOutput unit with a time-series offer has no offer parameter" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_re"))
+    wind = first(sort!(collect(get_components(RenewableDispatch, sys)); by = get_name))
+    _set_two_window_offer!(
+        sys, wind,
+        PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0]),
+        PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0]))
+    template = POM.PowerOperationsProblemTemplate(
+        NetworkModel(CopperPlateNetwork; use_slacks = true))
+    set_device_model!(template, ThermalStandard, ThermalDispatchNoMin)
+    set_device_model!(template, RenewableDispatch, FixedOutput)
+    set_device_model!(template, PowerLoad, StaticPowerLoad)
+    model = DecisionModel(template, sys; optimizer = HiGHS_optimizer,
+        horizon = Hour(24), interval = Hour(24))
+    @test build!(model; output_dir = mktempdir(; cleanup = true)) ==
+          PSI.ModelBuildStatus.BUILT
+    IOM.advance_execution_count!(model)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    @test !PSI.has_container_key(
+        PSI.get_optimization_container(model),
+        POM.IncrementalPiecewiseLinearSlopeParameter, RenewableDispatch)
+end
+
+@testset "Reserve offers with no price in one window" begin
+    sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_uc"; add_reserves = true))
+    reserve = get_component(OnlineReserve{ReserveUp}, sys, "Reserve1")
+    _add_window_reserve_offers!(
+        sys, reserve; later = _ -> PiecewiseStepData([0.0, 100.0], [0.0]))
+    mismatches, between = repeated_update_vs_fresh_build(
+        _reserve_offer_model, sys, ThermalStandard)
+    @test isempty(mismatches)
+    @test !isempty(between)
+end
+
+# A bid with no quantity, and a cost at minimum that changes with the window.
+function _set_empty_bid!(sys, load)
+    curve = PiecewiseStepData([0.0, 0.0], [0.0])
+    key = add_time_series!(sys, load, _two_window_series(sys, "empty_bid", curve, curve))
+    at_min =
+        add_time_series!(sys, load, _two_window_series(sys, "empty_bid_at_min", 5.0, 7.0))
+    set_operation_cost!(
+        load,
+        to_market_bid_ts_cost(sys, load, get_operation_cost(load);
+            new_decremental_offer_curves = make_market_bid_ts_curve(
+                key, at_min, IS.NaturalUnit())),
+    )
+    return
+end
+
+# One load with a bid that has a quantity, and one load with a bid that has none.
+function _priced_and_empty_load_system()
+    sys = build_sys_decr2(true, true, true)
+    priced = get_component(SEL_DECR, sys)
+    load = InterruptiblePowerLoad(;
+        name = "no_quantity", available = true, bus = get_bus(priced),
+        active_power = get_active_power(priced, u"CU"), reactive_power = 0.0,
+        max_active_power = get_max_active_power(priced, u"CU"),
+        max_reactive_power = 0.0,
+        operation_cost = PSY.LoadCost(nothing), base_power = get_base_power(priced),
+        conformity = PSY.get_conformity(priced), input_basis = u"CU")
+    add_component!(sys, load)
+    for metadata in IS.list_time_series_metadata(priced)
+        IS.get_name(metadata) == "max_active_power" || continue
+        add_time_series!(
+            sys, load, get_time_series(priced, IS.get_time_series_key(metadata)))
+    end
+    add_mbc!(
+        sys, make_selector(InterruptiblePowerLoad, "no_quantity");
+        incremental = false, decremental = true)
+    _set_empty_bid!(sys, load)
+    return sys
+end
+
+function _empty_load_system()
+    sys = load_sys_decr2()
+    _set_empty_bid!(sys, only(get_components(InterruptiblePowerLoad, sys)))
+    return sys
+end
+
+_load_model(::Type{F}) where {F} =
+    (sys; initial_time) -> begin
+        template = POM.PowerOperationsProblemTemplate(
+            NetworkModel(CopperPlateNetwork; use_slacks = true))
+        set_device_model!(template, ThermalStandard, ThermalBasicUnitCommitment)
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        set_device_model!(template, InterruptiblePowerLoad, F)
+        return DecisionModel(template, sys; name = "UC", store_variable_names = true,
+            optimizer = HiGHS_optimizer, initial_time = initial_time)
+    end
+
+@testset "A load with a bid of no quantity: $F" for F in (
+    PowerLoadDispatch, PowerLoadInterruption)
+    for make_system in (_priced_and_empty_load_system, _empty_load_system)
+        mismatches, _ = repeated_update_vs_fresh_build(
+            _load_model(F), make_system(), InterruptiblePowerLoad)
+        @test isempty(mismatches)
+    end
+end
+
+@testset "A cost update follows the rows of the build and not the availability" begin
+    sys = _two_window_offer_system(
+        PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0]),
+        PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0]))
+    model = _no_min_model(sys)
+    set_available!(get_component(ThermalStandard, sys, "Park City"), false)
+    PSI.update_parameters!(model, PSI.SimulationState())
+    slopes = PSI.get_parameter_array(
+        PSI.get_optimization_container(model),
+        POM.IncrementalPiecewiseLinearSlopeParameter, ThermalStandard)
+    @test slopes["Park City", :, 1].data == [15.0, 30.0]
+end
+
+@testset "A cost update names a component that left the system" begin
+    sys = _two_window_offer_system(
+        PiecewiseStepData([0.0, 120.0, 170.0], [10.0, 20.0]),
+        PiecewiseStepData([0.0, 120.0, 170.0], [15.0, 30.0]))
+    model = _no_min_model(sys)
+    remove_component!(sys, get_component(ThermalStandard, sys, "Park City"))
+    @test_throws "named 'Park City' is no longer in the system; cannot update parameter" PSI.update_parameters!(
+        model, PSI.SimulationState())
 end
 
 @testset "In-place offer update checks each new window as the build does" begin
