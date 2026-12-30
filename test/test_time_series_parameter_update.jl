@@ -182,7 +182,7 @@ function _test_shared_rows_update!(model, ts_type, steps)
     parameter = IOM.get_parameter(container, key)
     attributes = IOM.get_attributes(parameter)
     array = IOM.get_parameter_array(parameter)
-    hashes = Dict(n => IOM._get_ts_uuid(attributes, n) for n in ("Bus2", "Bus3", "Bus4"))
+    hashes = Dict(n => IOM._get_series_key(attributes, n) for n in ("Bus2", "Bus3", "Bus4"))
     @test hashes["Bus2"] == hashes["Bus4"] != hashes["Bus3"]
     @test length(axes(array, 1)) == 2
     horizon = length(IOM.get_time_steps(container))
@@ -287,7 +287,7 @@ end
                 start_time = start_time,
                 len = horizon,
             )
-            @test jump_value.(array[IOM._get_ts_uuid(attributes, name), :].data) ==
+            @test jump_value.(array[IOM._get_series_key(attributes, name), :].data) ==
                   expected
         end
     end
@@ -343,7 +343,7 @@ end
                 start_time = start_time,
                 len = horizon,
             )
-            @test jump_value.(array[IOM._get_ts_uuid(attributes, name), :].data) ==
+            @test jump_value.(array[IOM._get_series_key(attributes, name), :].data) ==
                   expected
         end
     end

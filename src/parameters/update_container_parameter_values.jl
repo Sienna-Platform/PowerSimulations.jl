@@ -217,7 +217,7 @@ function _write_reader_group!(
         owner isa V || continue
         name = PSY.get_name(owner)
         name in component_names || continue
-        i_param = name_lookup[_get_ts_uuid(attributes, name)]
+        i_param = name_lookup[_get_series_key(attributes, name)]
         written[i_param] && continue
         _set_time_series_row!(
             parent_param,
@@ -271,7 +271,7 @@ function _update_parameter_values!(
     name_lookup = parameter_array.lookup[1]
     additional_axes = lookup_additional_axes(parameter_array)
 
-    ts_uuids_updated = Set{String}()
+    series_keys_updated = Set{String}()
     built_names = Set(get_component_names(attributes))
     for (name, arc) in PNM.get_name_to_arc_map(catalog, V)
         reduction_entry = PNM.get_reduction_entry(catalog, arc)
@@ -285,8 +285,8 @@ function _update_parameter_values!(
         end
         device_with_time_series =
             PNM.get_device_with_time_series(reduction_entry, U, ts_name)
-        ts_uuid = _get_ts_uuid(attributes, name)
-        if ts_uuid in ts_uuids_updated
+        series_key = _get_series_key(attributes, name)
+        if series_key in series_keys_updated
             continue
         end
         ts_vector = _reader_window(
@@ -297,7 +297,7 @@ function _update_parameter_values!(
             initial_forecast_time,
             horizon,
         )
-        i_param = name_lookup[ts_uuid]
+        i_param = name_lookup[series_key]
         _set_time_series_row!(
             parent_param,
             param,
@@ -306,7 +306,7 @@ function _update_parameter_values!(
             i_param,
             ts_name,
         )
-        push!(ts_uuids_updated, ts_uuid)
+        push!(series_keys_updated, series_key)
     end
     return
 end

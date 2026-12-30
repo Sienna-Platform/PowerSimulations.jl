@@ -108,7 +108,7 @@ import InfrastructureOptimizationModels:
 import InfrastructureOptimizationModels:
     get_parameter_attributes, get_parameter_array,
     get_attribute_key, get_attribute_key_string, get_variable_types_string,
-    get_time_series_name, _get_ts_uuid, _set_param_value_at!,
+    get_time_series_name, _get_series_key, _set_param_value_at!,
     TimeSeriesAttributes, VariableValueAttributes,
     CostFunctionAttributes, EventParametersAttributes, NoAttributes,
     get_time_series_reader!, _window_steps
