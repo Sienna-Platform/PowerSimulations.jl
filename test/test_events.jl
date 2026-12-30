@@ -453,7 +453,9 @@ end
                 Vector(active_power_thermal_no_outage[ix, 2:end]),
             )
             active_power_outaged_load = active_power_load[ix, "Bus2"]
-            @test isapprox(change_in_thermal_generation, active_power_outaged_load)
+            # The load series parameter holds the demand: the outage removes it.
+            @test active_power_outaged_load > 0.0
+            @test isapprox(change_in_thermal_generation, -active_power_outaged_load)
         end
     end
 end

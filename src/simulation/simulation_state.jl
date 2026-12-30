@@ -441,6 +441,11 @@ function update_decision_state!(
     return
 end
 
+# A load series parameter holds the demand. The injection of the load is its negative.
+_series_injection_sign(::Type{<:PSY.Component}) = 1.0
+_series_injection_sign(::Type{T}) where {T <: PSY.ElectricLoad} =
+    POM.get_variable_multiplier(POM.ActivePowerVariable, T, POM.StaticPowerLoad)
+
 function update_decision_state!(
     state::SimulationState,
     key::ParameterKey{ActivePowerOffsetParameter, T},
@@ -462,10 +467,11 @@ function update_decision_state!(
     state_data_index = find_aligned_timestamp_index(state_data, simulation_time)
     # The offset follows the countdown: it cancels the device's own time series while
     # the outage runs and is cleared everywhere else, so a stale offset cannot survive.
+    injection_sign = _series_injection_sign(T)
     for name in column_names, ix in axes(state_data.values)[2]
         state_data.values[name, ix] = POM.outage_power_offset(
             event_occurrence_data.values[name, ix],
-            activepower_data.values[name, ix],
+            injection_sign * activepower_data.values[name, ix],
         )
     end
     return
@@ -1097,10 +1103,11 @@ function update_system_state!(
     active_power_timeseries_parameter_values =
         get_last_recorded_value(active_power_timeseries_parameter)
 
+    injection_sign = _series_injection_sign(T)
     for name in column_names_
         active_power_offset_parameter.values[name, 1] = POM.outage_power_offset(
             available_status_change_parameter_values[name],
-            active_power_timeseries_parameter_values[name],
+            injection_sign * active_power_timeseries_parameter_values[name],
         )
     end
     return
