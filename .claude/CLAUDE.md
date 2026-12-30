@@ -128,7 +128,7 @@ Most of IOM's model-lifecycle accessors (`get_store`, `set_status!`, `get_output
 `IOM.OptimizationProblemOutputs(model)` errors with "Model Solved as part of a Simulation" when the model store is empty. That is by design: simulation results come from PSI's `SimulationStore`, never from the per-model store.
 
 ### `update_cost_parameters.jl` mirrors POM build-time code
-Time-varying cost refresh must call the same IOM/POM objective-function functions the build uses (`market_bid_plumbing.jl`, `value_curve_cost.jl`). psy6 cost curves carry the unit marker as a type parameter and `IS.UnitSystem` is gone. Every `PSY.get_*` on a convertible field passes the unit system explicitly.
+Time-varying cost refresh must call the same IOM/POM objective-function functions the build uses (`market_bid_plumbing.jl`, `add_linear_cost!`, `update_curve_cost!`). psy6 cost curves carry the unit marker as a type parameter and `IS.UnitSystem` is gone. Every `PSY.get_*` on a convertible field passes the unit system explicitly.
 
 ### Never modify IOM's `optimization_container.jl`
 Same rule as before, one package down. Push fixes into POM's `construct_device!` / `add_parameters!` chain or PSI's update chain.
@@ -149,7 +149,7 @@ Events framework to POM then unfence; AGC (`AGCReserveDeployment` dropped; POM's
   `add_pwl_block_offer_constraints!` discarded the width constraint's `ConstraintRef`, so
   time-varying market-bid breakpoints were frozen across a multi-step simulation. Fixed by IOM
   `f127bc5` (stores the width constraint refs) plus PSI `a2f9c7ec5`
-  (`_update_pwl_width_constraint!` sets the width RHS between solves).
+  (IOM `update_curve_cost!` sets the width RHS between solves).
 - **POM: standalone emulation does not update between executions.**
   `../PowerOperationsModels.jl/src/operation/emulation_model.jl` (~line 177) documents that its
   own run loop never calls the update hook, so a standalone `EmulationModel` run outside a

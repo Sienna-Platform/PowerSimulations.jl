@@ -9,11 +9,9 @@ _edits_in_place(container::OptimizationContainer) =
 _component_model(template, ::Type{D}) where {D <: PSY.Component} = get_model(template, D)
 
 # The sense that the curve of a component must fit in a window.
-_window_sense(::ParameterKey{T}, ::PSY.Component) where {T} = get_pwl_cost_sense(T)
-_window_sense(
-    key::ParameterKey{T, <:IOM.ComponentPairKey},
-    ::PSY.Component,
-) where {T} = ReserveOffer(key.meta)
+_window_sense(::ParameterKey{T}) where {T} = get_pwl_cost_sense(T)
+_window_sense(key::ParameterKey{T, <:IOM.ComponentPairKey}) where {T} =
+    ReserveOffer(key.meta)
 
 # The build and the rebuild check the curvature of only the values that they read. Slopes and
 # breakpoints share one series, so only the breakpoint update checks it.
@@ -23,7 +21,7 @@ _check_window(
     component::PSY.Component,
     values,
 ) where {T <: AbstractPiecewiseLinearBreakpointParameter} =
-    validate_pwl_cost_series(_window_sense(key, component), component, values)
+    validate_pwl_cost_series(_window_sense(key), component, values)
 
 # The series that the build read for the rows of a cost parameter. The series of a reserve
 # offer has the name of its service.
