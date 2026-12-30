@@ -148,6 +148,7 @@ function apply_event_step!(
             event_model,
             sim_time,
             rng,
+            get_optimization_container(em_model),
             may_start,
         )
         # The rest of the event parameters follow the countdown, in POM's declared order.

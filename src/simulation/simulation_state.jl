@@ -1035,6 +1035,7 @@ function update_system_state!(
     event_model::EventModel,
     simulation_time::Dates.DateTime,
     rng::AbstractRNG,
+    em_container::IOM.OptimizationContainer,
     may_start::Bool = true,
 ) where {T <: PSY.Component}
     sym_state = get_system_states(state)
@@ -1048,6 +1049,7 @@ function update_system_state!(
         # POM decides whether an outage begins and how long it runs; the countdown it
         # returns is the number of state steps the device stays out.
         values = POM.event_step_values(
+            em_container,
             event,
             event_model,
             simulation_time,

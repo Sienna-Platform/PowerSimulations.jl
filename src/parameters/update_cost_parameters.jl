@@ -11,10 +11,10 @@ function _update_parameter_values!(
     parameter_multiplier::JuMPFloatArray,
     attributes::CostFunctionAttributes,
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {T <: ObjectiveFunctionParameter, V <: PSY.Component}
-    initial_forecast_time = get_current_time(model) # Function not well defined for DecisionModels
+    initial_forecast_time = get_current_time(model)
     time_steps = get_time_steps(get_optimization_container(model))
     horizon = time_steps[end]
     container = get_optimization_container(model)
@@ -24,7 +24,7 @@ function _update_parameter_values!(
             "be re-augmented and double-counted",
         )
     system = get_system(model)
-    ts_type = get_deterministic_time_series_type(system)
+    ts_type = get_default_time_series_type(container)
     # The build made rows only for components with the series; availability can change since.
     for name in axes(parameter_array, 1)
         component = PSY.get_component(V, system, name)
@@ -60,7 +60,7 @@ function _update_service_cost_parameter_values!(
     parameter_multiplier::JuMPFloatArray,
     attributes::CostFunctionAttributes,
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {T <: ObjectiveFunctionParameter, V <: PSY.Service}
     initial_forecast_time = get_current_time(model)
@@ -73,7 +73,7 @@ function _update_service_cost_parameter_values!(
             "be re-augmented and double-counted",
         )
     system = get_system(model)
-    ts_type = get_deterministic_time_series_type(system)
+    ts_type = get_default_time_series_type(container)
     for service_name in axes(parameter_array, 1)
         service = PSY.get_component(V, system, service_name)
         isnothing(service) && error(
@@ -326,7 +326,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -335,9 +335,9 @@ function handle_variable_cost_parameter(
 }
     is_time_variant(get_parameter_field(T, op_cost)) || return
     ts_name = _cost_ts_name(param, component, op_cost)
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -347,8 +347,8 @@ function handle_variable_cost_parameter(
     return
 end
 
-# Function barrier: `raw_values` comes back from the time-series read abstractly typed, so the
-# per-step loop is specialized here on its concrete runtime element type.
+# Function barrier: `raw_values` comes back from the reader abstractly typed, so the per-step
+# loop is specialized here on its concrete runtime element type.
 function _update_scalar_cost_values!(
     param::T,
     raw_values,
@@ -373,7 +373,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -384,9 +384,9 @@ function handle_variable_cost_parameter(
     ts_name = _cost_ts_name(param, component, op_cost)
     power_units = IS.get_power_units(offer_curve)
     formulation = IOM.get_formulation(get_model(get_template(model), typeof(component)))
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -420,7 +420,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -431,9 +431,9 @@ function handle_variable_cost_parameter(
     ts_key = IS.get_time_series_key(PSY.get_value_curve(offer_curve))
     ts_name = _ts_name_from_key(component, ts_key)
     power_units = IS.get_power_units(offer_curve)
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -548,7 +548,7 @@ function handle_variable_cost_parameter(
     parameter_array,
     parameter_multiplier,
     attributes,
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     initial_forecast_time,
     horizon,
     ts_type,
@@ -563,9 +563,9 @@ function handle_variable_cost_parameter(
     )
     device_model = get_model(get_template(model), typeof(component))
     ts_name = IOM.get_time_series_names(device_model)[FuelCostParameter]
-    raw_values = get_time_series_values!(
-        ts_type,
+    raw_values = _reader_window(
         model,
+        ts_type,
         component,
         ts_name,
         initial_forecast_time,
@@ -575,8 +575,8 @@ function handle_variable_cost_parameter(
     return
 end
 
-# Function barrier: `raw_values` comes back from the time-series read abstractly typed, so the
-# per-step loop is specialized here on its concrete runtime element type.
+# Function barrier: `raw_values` comes back from the reader abstractly typed, so the per-step
+# loop is specialized here on its concrete runtime element type.
 function _update_fuel_cost_values!(raw_values, parameter_array, name)
     for (t, value) in enumerate(raw_values)
         _set_param_value!(parameter_array, value, name, t)

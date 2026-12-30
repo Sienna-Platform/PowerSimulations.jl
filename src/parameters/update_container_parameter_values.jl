@@ -12,75 +12,9 @@ function _update_parameter_values!(
 end
 
 ######################## Methods to update Parameters from Time Series #####################
-function _get_time_series_window(
-    ::DenseAxisArray{T, 2},
-    ::Type{U},
-    model::DecisionModel,
-    component,
-    ts_name,
-    initial_time,
-) where {T <: Union{JuMP.VariableRef, Float64}, U <: PSY.AbstractDeterministic}
-    return get_time_series_values!(
-        U,
-        model,
-        component,
-        ts_name,
-        initial_time,
-        get_time_steps(get_optimization_container(model))[end];
-        interval = get_interval(get_settings(model)),
-    )
-end
-
-# A container with an extra axis holds a vector per time step, as a series with value axes
-# gives. A TimeArray holds two dims at most, so read the window the way the build reads it.
-function _get_time_series_window(
-    ::DenseAxisArray{T, 3},
-    ::Type{U},
-    model::DecisionModel,
-    component,
-    ts_name,
-    initial_time,
-) where {T <: Union{JuMP.VariableRef, Float64}, U <: PSY.AbstractDeterministic}
-    return get_time_series_window(
-        U,
-        component,
-        ts_name,
-        initial_time,
-        get_time_steps(get_optimization_container(model))[end];
-        interval = get_interval(get_settings(model)),
-        resolution = get_resolution(model),
-    )
-end
-
-# An emulator step reads one value per component.
-function _get_time_series_window(
-    ::DenseAxisArray{T, 2},
-    ::Type{U},
-    model::EmulationModel,
-    component,
-    ts_name,
-    initial_time,
-) where {T <: Union{JuMP.VariableRef, Float64}, U <: PSY.SingleTimeSeries}
-    return get_time_series_values!(U, model, component, ts_name, initial_time)
-end
-
-function _get_time_series_window(
-    ::DenseAxisArray{T, 3},
-    ::Type{U},
-    model::EmulationModel,
-    component,
-    ts_name,
-    initial_time,
-) where {T <: Union{JuMP.VariableRef, Float64}, U <: PSY.SingleTimeSeries}
-    return get_time_series_window(
-        U,
-        component,
-        ts_name,
-        initial_time,
-        1;
-        resolution = get_resolution(model),
-    )
-end
+# The stored types a model reads: forecasts, or static series that an emulator reads step by
+# step and a decision model reads by window.
+const _ReaderSeries = Union{PSY.AbstractDeterministic, PSY.SingleTimeSeries}
 
 function _set_time_series_row!(
     parent_param,
@@ -145,27 +79,19 @@ function _update_parameter_values!(
     V <: PSY.Component,
     W <: ParameterType,
 }
-    source = _reader_source(W, V, parameter_array, attributes, model)
-    if source === nothing
-        _refresh_time_series_rows!(parameter_array, param, attributes, V, model)
-    else
-        # Updated on its own, a parameter reads the reader for itself. Between solves,
-        # `_refresh_reader_parameters!` refreshes it with the others that share the read.
-        reader = get_time_series_reader!(model, source...)
-        _read_reader!(reader, get_current_time(model))
-        horizon = length(get_time_steps(get_optimization_container(model)))
-        _write_reader_rows!(reader, parameter_array, param, attributes, V, horizon)
-    end
+    # Updated on its own, a parameter reads the reader for itself. Between solves,
+    # `_refresh_reader_parameters!` refreshes it with the others that share the read.
+    reader = get_time_series_reader!(model, U, get_time_series_name(attributes))
+    _read_reader!(reader, get_current_time(model))
+    horizon = length(get_time_steps(get_optimization_container(model)))
+    _write_reader_rows!(reader, parameter_array, param, attributes, V, horizon)
     return
 end
 
-const _ReaderSeries = Union{PSY.AbstractDeterministic, PSY.SingleTimeSeries}
-
-# Which reader refreshes a time series parameter between solves, as (series type, name),
-# or `nothing` for one refreshed a series at a time. The per-key update and the batch in
-# `update_parameters!` both ask this, so they cannot disagree about a parameter.
-# A decision model's parameters hold forecasts and an emulator's hold static series, so the
-# series type alone picks the reader.
+# Which reader refreshes a parameter between solves, as (series type, name), or `nothing`
+# for one that `_refresh_reader_parameters!` leaves to its own update: a parameter not read
+# from a time series, or one whose rows the reader's owners do not name.
+# IOM picks the reader from the container and the series type.
 _reader_source(
     ::Type{<:ParameterType},
     ::Type{<:PSY.Component},
@@ -182,32 +108,14 @@ _reader_source(
     ::IOM.AbstractOptimizationModel,
 ) where {U <: _ReaderSeries} = (U, get_time_series_name(attributes))
 
-# Reduced branches refresh through the network reduction catalog instead.
+# Reduced branches map the reader's owners to rows through the network reduction catalog.
 _reader_source(
     ::Type{<:TimeSeriesParameter},
     ::Type{<:PSY.ACTransmission},
     ::DenseAxisArray{<:Union{JuMP.VariableRef, Float64}},
-    ::TimeSeriesAttributes{<:PSY.AbstractDeterministic},
-    ::DecisionModel,
-) = nothing
-
-# A service parameter keyed to one service (`key.meta`) refreshes through its own method.
-# Time series service parameters are keyed per service type and refresh like devices.
-_reader_source(
-    ::Type{<:ParameterType},
-    ::Type{<:PSY.Service},
-    ::DenseAxisArray{<:Union{JuMP.VariableRef, Float64}},
     ::TimeSeriesAttributes{<:_ReaderSeries},
     ::IOM.AbstractOptimizationModel,
 ) = nothing
-
-_reader_source(
-    ::Type{<:TimeSeriesParameter},
-    ::Type{<:PSY.Service},
-    ::DenseAxisArray{<:Union{JuMP.VariableRef, Float64}},
-    attributes::TimeSeriesAttributes{U},
-    ::IOM.AbstractOptimizationModel,
-) where {U <: _ReaderSeries} = (U, get_time_series_name(attributes))
 
 """
 Refresh every parameter a time series reader serves, reading each reader once for all the
@@ -249,16 +157,31 @@ function _refresh_reader_parameters!(model::IOM.AbstractOptimizationModel)
     return refreshed
 end
 
-_read_reader!(reader::IS.ForecastReader, time) = IS.read_forecast_window!(reader, time)
+_read_reader!(reader::IS.AbstractForecastReader, time) =
+    IS.read_forecast_window!(reader, time)
 _read_reader!(reader::IS.StaticTimeSeriesReader, time) =
     IS.read_static_time_series_values!(reader, time)
 
-_num_reader_groups(reader::IS.ForecastReader) = IS.get_num_forecast_groups(reader)
+# One component's window at `time`, one value per step of the horizon, from the model's
+# reader for its series. The reader reads once per step for every component it holds.
+function _reader_window(
+    model::IOM.AbstractOptimizationModel,
+    ::Type{U},
+    component::PSY.Component,
+    ts_name::String,
+    time::Dates.DateTime,
+    horizon::Int,
+) where {U <: _ReaderSeries}
+    reader = get_time_series_reader!(model, U, ts_name)
+    return IOM.read_time_series_values!(reader, component, time, horizon)
+end
+
+_num_reader_groups(reader::IS.AbstractForecastReader) = IS.get_num_forecast_groups(reader)
 _num_reader_groups(reader::IS.StaticTimeSeriesReader) =
     IS.get_num_static_time_series_groups(reader)
 
 # A group's values, one per entry, and its entries.
-_reader_group(reader::IS.ForecastReader, group) =
+_reader_group(reader::IS.AbstractForecastReader, group) =
     (
         IS.get_forecast_group_windows(reader, group),
         IS.get_forecast_group_entries(reader, group),
@@ -271,7 +194,7 @@ _reader_group(reader::IS.StaticTimeSeriesReader, group) = (
 # Writes the reader's current values into one parameter's rows. Components that share a
 # stored array share a row, so a row is written once.
 function _write_reader_rows!(
-    reader::Union{IS.ForecastReader, IS.StaticTimeSeriesReader},
+    reader::Union{IS.AbstractForecastReader, IS.StaticTimeSeriesReader},
     parameter_array::DenseAxisArray{<:Union{JuMP.VariableRef, Float64}},
     param::ParameterType,
     attributes::TimeSeriesAttributes,
@@ -324,7 +247,7 @@ function _write_reader_group!(
         owner isa V || continue
         name = PSY.get_name(owner)
         name in component_names || continue
-        i_param = name_lookup[_get_ts_uuid(attributes, name)]
+        i_param = name_lookup[_get_series_key(attributes, name)]
         written[i_param] && continue
         _set_time_series_row!(
             parent_param,
@@ -341,8 +264,7 @@ end
 
 # A series with value axes holds a small array at each time step (say, one value per block
 # and product), and the parameter has an extra dimension for those values. Each step's array
-# goes into the row as one vector, flattened the same way the build flattens it (IOM
-# `get_time_series_window`).
+# goes into the row as one vector, flattened by IOM's `_window_steps` as the build does.
 
 # Entry `i_entry`'s row, one value per step of the model's horizon, out of its group's
 # values. A forecast group is a vector of windows, one per entry. A static group's first
@@ -353,76 +275,23 @@ _entry_row(values::AbstractVector{<:Real}, i_entry, _) = view(values, i_entry:i_
 _entry_row(values::AbstractArray{<:Real}, i_entry, _) =
     (vec(selectdim(values, 1, i_entry)),)
 
-# One entry's forecast window as a row, one value per step of the horizon. The window's
-# first axis is time; any further axes are the series' value axes. Steps are views, so a
-# step is strided across the window (time-first) but nothing is copied.
-_window_steps(window::AbstractVector, horizon) = view(window, 1:horizon)
-_window_steps(window::AbstractArray, horizon) =
-    (vec(selectdim(window, 1, t)) for t in 1:horizon)
-
-function _refresh_time_series_rows!(
-    parameter_array::DenseAxisArray,
-    param::ParameterType,
-    attributes::TimeSeriesAttributes{U},
-    ::Type{V},
-    model::Union{DecisionModel, EmulationModel},
-) where {U, V <: PSY.Component}
-    initial_forecast_time = get_current_time(model)
-    ts_name = get_time_series_name(attributes)
-    sys = get_system(model)
-    # Hoist the underlying dense storage and per-component name lookup once so each
-    # write skips DenseAxisArray's String-keyed axis lookup. `additional_axes` is
-    # invariant for the lifetime of this update call.
-    parent_param = parameter_array.data
-    name_lookup = parameter_array.lookup[1]
-    additional_axes = lookup_additional_axes(parameter_array)
-    ts_uuids = Set{String}()
-    # Refresh the rows the build made. Availability can change after the build, and a
-    # component type without an availability flag cannot list its components by it.
-    for name in get_component_names(attributes)
-        ts_uuid = _get_ts_uuid(attributes, name)
-        if !(ts_uuid in ts_uuids)
-            ts_vector = _get_time_series_window(
-                parameter_array,
-                U,
-                model,
-                PSY.get_component(V, sys, name),
-                ts_name,
-                initial_forecast_time,
-            )
-            _set_time_series_row!(
-                parent_param,
-                param,
-                ts_vector,
-                additional_axes,
-                name_lookup[ts_uuid],
-                ts_name,
-            )
-            push!(ts_uuids, ts_uuid)
-        end
-    end
-    return
-end
-
 # Time-series parameter update for reduced ACTransmission branches
 function _update_parameter_values!(
     parameter_array::DenseAxisArray{T},
-    ::W,
+    param::W,
     attributes::TimeSeriesAttributes{U},
     ::Type{V},
-    model::DecisionModel,
+    model::Union{DecisionModel, EmulationModel},
     ::DatasetContainer{InMemoryDataset},
 ) where {
     T <: Union{JuMP.VariableRef, Float64},
-    U <: PSY.AbstractDeterministic,
+    U <: _ReaderSeries,
     V <: PSY.ACTransmission,
     W <: TimeSeriesParameter,
 }
     initial_forecast_time = get_current_time(model)
     horizon = get_time_steps(get_optimization_container(model))[end]
     ts_name = get_time_series_name(attributes)
-    model_interval = get_interval(get_settings(model))
-    ts_interval = model_interval
 
     catalog = POM.get_branch_catalog(get_network_model(get_template(model)))
 
@@ -430,37 +299,44 @@ function _update_parameter_values!(
     # write skips DenseAxisArray's String-keyed axis lookup.
     parent_param = parameter_array.data
     name_lookup = parameter_array.lookup[1]
+    additional_axes = lookup_additional_axes(parameter_array)
 
-    ts_uuids_updated = Set{String}()
+    series_keys_updated = Set{String}()
+    built_names = Set(get_component_names(attributes))
     for (name, arc) in PNM.get_name_to_arc_map(catalog, V)
         reduction_entry = PNM.get_reduction_entry(catalog, arc)
-        PNM.has_time_series(reduction_entry, U, ts_name) || continue
-        device_with_time_series =
-            PNM.get_device_with_time_series(reduction_entry, U, ts_name)
-        ts_uuid = _get_ts_uuid(attributes, name)
-        if ts_uuid in ts_uuids_updated
+        if !PNM.has_time_series(reduction_entry, U, ts_name)
+            # A branch with a built row must still have its series, or the row goes stale.
+            name in built_names && error(
+                "Branch $name ($V) has parameter rows but no $U series $ts_name to \
+                 update them.",
+            )
             continue
         end
-        ts_vector = get_time_series_values!(
-            U,
+        device_with_time_series =
+            PNM.get_device_with_time_series(reduction_entry, U, ts_name)
+        series_key = _get_series_key(attributes, name)
+        if series_key in series_keys_updated
+            continue
+        end
+        ts_vector = _reader_window(
             model,
+            U,
             device_with_time_series,
             ts_name,
             initial_forecast_time,
-            horizon;
-            interval = ts_interval,
+            horizon,
         )
-        i_param = name_lookup[ts_uuid]
-        for (t, value) in enumerate(ts_vector)
-            if !isfinite(value)
-                error(
-                    "The value for the time series $(ts_name) is not finite. \
-                    Check that the data in the time series is valid.",
-                )
-            end
-            _set_param_value_at!(parent_param, value, i_param, t)
-        end
-        push!(ts_uuids_updated, ts_uuid)
+        i_param = name_lookup[series_key]
+        _set_time_series_row!(
+            parent_param,
+            param,
+            ts_vector,
+            additional_axes,
+            i_param,
+            ts_name,
+        )
+        push!(series_keys_updated, series_key)
     end
     return
 end
@@ -469,32 +345,17 @@ function _update_parameter_values!(
     parameter_array::DenseAxisArray{T},
     param::W,
     attributes::TimeSeriesAttributes{U},
-    service::V,
+    ::V,
     model::Union{DecisionModel, EmulationModel},
-    ::DatasetContainer{InMemoryDataset},
+    input::DatasetContainer{InMemoryDataset},
 ) where {
     T <: Union{JuMP.VariableRef, Float64},
     U <: Union{PSY.AbstractDeterministic, PSY.SingleTimeSeries},
     V <: PSY.Service,
     W <: ParameterType,
 }
-    ts_name = get_time_series_name(attributes)
-    ts_vector = _get_time_series_window(
-        parameter_array,
-        U,
-        model,
-        service,
-        ts_name,
-        get_current_time(model),
-    )
-    _set_time_series_row!(
-        parameter_array.data,
-        param,
-        ts_vector,
-        lookup_additional_axes(parameter_array),
-        parameter_array.lookup[1][_get_ts_uuid(attributes, PSY.get_name(service))],
-        ts_name,
-    )
+    # The parameter's rows are this service's, so the reader's other owners are skipped.
+    _update_parameter_values!(parameter_array, param, attributes, V, model, input)
     return
 end
 

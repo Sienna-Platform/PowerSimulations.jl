@@ -122,7 +122,7 @@ The generic export entry point is `IOM.export_realized_outputs`, which calls `IO
 A must-run device has no meaningful `InitialTimeDurationOn`, so per-model IC values are dispatched (`_ic_value_is_missing(::Nothing) = true` / `::Any = false`), never `isa`-checked. `_ic_values_reconciled` (`src/simulation/simulation.jl`) treats all-missing as consistent, all-present as a numeric comparison, and a **mix** of missing/present across models as a real mismatch to report. Do not "fix" this by filtering out `nothing` — that would hide genuine cross-model disagreement.
 
 ### Unexported IOM surface
-Most of IOM's model-lifecycle accessors (`get_store`, `set_status!`, `get_output_dir`, `advance_execution_count!`, dataset functions, `ModelStoreParams`, `LOG_GROUP_SIMULATION_STORE`, `set_interval!`, …) are not exported. PSI imports them explicitly in `src/PowerSimulations.jl`. Add to that block; do not qualify at call sites and do not ask IOM to export them for PSI's sake.
+Most of IOM's model-lifecycle accessors (`get_store`, `set_status!`, `get_output_dir`, `advance_execution_count!`, dataset functions, `ModelStoreParams`, `LOG_GROUP_SIMULATION_STORE`, …) are not exported. PSI imports them explicitly in `src/PowerSimulations.jl`. Add to that block; do not qualify at call sites and do not ask IOM to export them for PSI's sake.
 
 ### IOM refuses simulation-owned models
 `IOM.OptimizationProblemOutputs(model)` errors with "Model Solved as part of a Simulation" when the model store is empty. That is by design: simulation results come from PSI's `SimulationStore`, never from the per-model store.
@@ -137,7 +137,7 @@ Same rule as before, one package down. Push fixes into POM's `construct_device!`
 Whether a parameter type has a uniform multiplier across all `(device, time)` cells is NOT statically derivable. Frame `fill!` proposals as "for uniform-multiplier types" and ask which qualify. Hot path in PSI: `parameters/update_container_parameter_values.jl`.
 
 ### Results time-series recovery (downstream coupling)
-`populate_system=true` can return a `System` with 0 time series. `TimeSeriesAttributes.component_name_to_ts_uuid` (now IOM `core/parameter_container.jl`) is populated at build time in POM but not serialized — relevant when touching `_serialize_systems_to_json` in `simulation.jl`.
+`populate_system=true` can return a `System` with 0 time series. `TimeSeriesAttributes.component_name_to_series_key` (now IOM `core/parameter_container.jl`) is populated at build time in POM but not serialized — relevant when touching `_serialize_systems_to_json` in `simulation.jl`.
 
 ## Follow-ups tracked outside this file
 Events framework to POM then unfence; AGC (`AGCReserveDeployment` dropped; POM's `agc.jl` is not compiled); service feedforwards (POM errors on `attach_feedforward!(::ServiceModel, …)`); path pins → git pins before PR; PowerAnalytics/PowerGraphics re-validation; `test/runtests.jl` drops `Aqua.find_persistent_tasks_deps`/`Aqua.test_persistent_tasks` (they resolve a throwaway env from the registry, which can't satisfy PowerSystems' unregistered OpenAPI deps on the psy6 line) — re-enable once those packages are registered, matching the same exclusion already in POM's and IOM's test suites.

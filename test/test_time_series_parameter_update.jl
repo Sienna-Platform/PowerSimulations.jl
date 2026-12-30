@@ -111,7 +111,7 @@ end
         "factors",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(24)),
-    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    ) in keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 # Adds a 48-hour "factors" series whose steps have the shape of `value_axes`, and returns the
@@ -155,7 +155,7 @@ end
         "factors",
         Dates.Millisecond(Hour(1)),
         IOM.get_interval(IOM.get_settings(model)),
-    ) in keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+    ) in keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 # Gives the Bus4 load the same forecast array as the Bus2 load, so the two share one
@@ -182,7 +182,7 @@ function _test_shared_rows_update!(model, ts_type, steps)
     parameter = IOM.get_parameter(container, key)
     attributes = IOM.get_attributes(parameter)
     array = IOM.get_parameter_array(parameter)
-    hashes = Dict(n => IOM._get_ts_uuid(attributes, n) for n in ("Bus2", "Bus3", "Bus4"))
+    hashes = Dict(n => IOM._get_series_key(attributes, n) for n in ("Bus2", "Bus3", "Bus4"))
     @test hashes["Bus2"] == hashes["Bus4"] != hashes["Bus3"]
     @test length(axes(array, 1)) == 2
     horizon = length(IOM.get_time_steps(container))
@@ -241,12 +241,12 @@ end
     model = _shared_rows_model(sys; horizon = Hour(24), interval = Hour(1))
     _test_shared_rows_update!(model, PSY.DeterministicSingleTimeSeries, 3)
     @test (
-        PSY.DeterministicSingleTimeSeries,
+        IOM.DecisionSeriesType,
         "max_active_power",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(1)),
     ) in
-          keys(IOM.get_time_series_readers(IOM.get_internal(model)))
+          keys(IOM.get_time_series_readers(IOM.get_optimization_container(model)))
 end
 
 @testset "Parameters sharing a series name refresh together between solves" begin
@@ -287,15 +287,17 @@ end
                 start_time = start_time,
                 len = horizon,
             )
-            @test jump_value.(array[IOM._get_ts_uuid(attributes, name), :].data) ==
+            @test jump_value.(array[IOM._get_series_key(attributes, name), :].data) ==
                   expected
         end
     end
     # Both parameters refresh in the batch, served by one reader.
     @test PSI._refresh_reader_parameters!(model) == Set(param_keys)
-    @test collect(keys(IOM.get_time_series_readers(IOM.get_internal(model)))) ==
+    @test collect(
+        keys(IOM.get_time_series_readers(IOM.get_optimization_container(model))),
+    ) ==
           [(
-        PSY.Deterministic,
+        IOM.DecisionSeriesType,
         "max_active_power",
         Dates.Millisecond(Hour(1)),
         Dates.Millisecond(Hour(24)),
@@ -341,7 +343,7 @@ end
                 start_time = start_time,
                 len = horizon,
             )
-            @test jump_value.(array[IOM._get_ts_uuid(attributes, name), :].data) ==
+            @test jump_value.(array[IOM._get_series_key(attributes, name), :].data) ==
                   expected
         end
     end
