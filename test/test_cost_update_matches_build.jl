@@ -240,10 +240,12 @@ function _set_variable_cost!(unit, curve)
     return
 end
 
-# The unit with the price series gets a VOM cost. A second unit gets a static quadratic cost
-# curve and a VOM cost. That curve is in money: a quadratic fuel curve next to a price series
-# does not build.
-function _fuel_vom_quadratic_system()
+# The unit with the price series gets a VOM cost. A second unit gets `static_curve`, a static
+# quadratic curve.
+function _fuel_vom_quadratic_system(
+    static_curve = CostCurve(
+        QuadraticCurve(0.01, 5.0, 0.0), IS.NaturalUnit(), LinearCurve(2.0)),
+)
     sys, series_unit, _, _ = fuel_cost_time_series_system()
     series_cost = PSY.get_variable_operation_cost(get_operation_cost(series_unit))
     _set_variable_cost!(
@@ -257,10 +259,7 @@ function _fuel_vom_quadratic_system()
     static_unit = first(
         g for g in get_components(ThermalStandard, sys) if
         get_name(g) != get_name(series_unit))
-    _set_variable_cost!(
-        static_unit,
-        CostCurve(QuadraticCurve(0.01, 5.0, 0.0), IS.NaturalUnit(), LinearCurve(2.0)),
-    )
+    _set_variable_cost!(static_unit, static_curve)
     return sys
 end
 
@@ -572,6 +571,13 @@ end
         objective = JuMP.objective_function(PSI.get_jump_model(model))
         @test !isempty(collect(JuMP.quad_terms(objective)))
         check(_uc_model, fuel, ThermalStandard)
+
+        quadratic_fuel = _fuel_vom_quadratic_system(
+            PSY.EnergyInputCurve(
+                QuadraticCurve(0.01, 5.0, 0.0), PSY.MMBtu, 2.0, u"USD" / PSY.MMBtu,
+                PSY.EnergyInputType.FUEL),
+        )
+        check(_uc_model, quadratic_fuel, ThermalStandard)
 
         # The offers have 2 blocks in the first window and 3 in the second.
         reserves =
