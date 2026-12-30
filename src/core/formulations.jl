@@ -14,6 +14,12 @@ abstract type AbstractThermalFormulation <: AbstractDeviceFormulation end
 abstract type AbstractThermalDispatchFormulation <: AbstractThermalFormulation end
 abstract type AbstractThermalUnitCommitment <: AbstractThermalFormulation end
 
+"""
+Abstract supertype for standard thermal unit commitment formulations (including
+[`ThermalStandardUnitCommitment`](@ref) and [`ThermalBasicUnitCommitment`](@ref)).
+Useful as the parent formulation type when delegating via `Core.invoke` in custom
+[`construct_device!`](@ref) extensions.
+"""
 abstract type AbstractStandardUnitCommitment <: AbstractThermalUnitCommitment end
 abstract type AbstractCompactUnitCommitment <: AbstractThermalUnitCommitment end
 
