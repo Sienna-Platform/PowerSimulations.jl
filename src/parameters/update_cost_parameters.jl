@@ -8,20 +8,14 @@ _edits_in_place(container::OptimizationContainer) =
 # The model that gives the formulation and the series names of a component type.
 _component_model(template, ::Type{D}) where {D <: PSY.Component} = get_model(template, D)
 
-# The sense that the curve of a component must fit in a window.
-_window_sense(::ParameterKey{T}) where {T} = get_pwl_cost_sense(T)
-_window_sense(key::ParameterKey{T, <:IOM.ComponentPairKey}) where {T} =
-    ReserveOffer(key.meta)
-
-# The build and the rebuild check the curvature of only the values that they read. Slopes and
-# breakpoints share one series, so only the breakpoint update checks it.
-_check_window(::ParameterKey, ::PSY.Component, values) = nothing
-_check_window(
-    key::ParameterKey{T},
-    component::PSY.Component,
-    values,
-) where {T <: AbstractPiecewiseLinearBreakpointParameter} =
-    validate_pwl_cost_series(_window_sense(key), component, values)
+# The sense of the curves to check in a window, or `nothing`. Slopes and breakpoints share
+# one series, so only the breakpoint update checks it.
+_window_sense(::ParameterKey) = nothing
+_window_sense(::ParameterKey{T}) where {T <: AbstractPiecewiseLinearBreakpointParameter} =
+    get_pwl_cost_sense(T)
+_window_sense(
+    key::ParameterKey{T, <:IOM.ComponentPairKey},
+) where {T <: AbstractPiecewiseLinearBreakpointParameter} = ReserveOffer(key.meta)
 
 # The series that the build read for the rows of a cost parameter. The series of a reserve
 # offer has the name of its service.
@@ -46,9 +40,10 @@ function _update_cost_parameter!(
         _built_components(get_parameter_array(parameter), D, T, get_system(model))
     series = _cost_series(container, get_template(model), key, components)
     IS.@assert_op length(series) == length(components)
-    set_parameter_rows!(container, T, parameter, series) do s
-        values = read_model_window!(container, s, get_current_time(model))
-        _check_window(key, get_owner(s), values)
+    set_parameter_rows!(
+        container, T, parameter, series;
+        sense = _window_sense(key), initial_time = get_current_time(model),
+    ) do _, values
         return values
     end
     return
