@@ -48,10 +48,10 @@ function _update_cost_parameter!(
         _built_components(get_parameter_array(parameter), D, T, get_system(model))
     series = _cost_series(container, get_template(model), key, components)
     IS.@assert_op length(series) == length(components)
-    for (i, s) in enumerate(series)
+    set_parameter_rows!(container, T, parameter, series) do s
         values = read_model_window!(container, s, get_current_time(model))
-        _check_window(key, components[i], values)
-        set_parameter_row!(container, T, parameter, i, values)
+        _check_window(key, get_owner(s), values)
+        return values
     end
     return
 end
