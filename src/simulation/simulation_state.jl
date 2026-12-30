@@ -469,6 +469,7 @@ function update_decision_state!(
     # the outage runs and is cleared everywhere else, so a stale offset cannot survive.
     injection_sign = _series_injection_sign(T)
     for name in column_names, ix in axes(state_data.values)[2]
+        _has_component(state_data, name) || continue
         state_data.values[name, ix] = POM.outage_power_offset(
             event_occurrence_data.values[name, ix],
             injection_sign * activepower_data.values[name, ix],
@@ -1105,6 +1106,7 @@ function update_system_state!(
 
     injection_sign = _series_injection_sign(T)
     for name in column_names_
+        _has_component(active_power_offset_parameter, name) || continue
         active_power_offset_parameter.values[name, 1] = POM.outage_power_offset(
             available_status_change_parameter_values[name],
             injection_sign * active_power_timeseries_parameter_values[name],
