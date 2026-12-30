@@ -198,6 +198,8 @@ _reserve_offer_model(sys; initial_time) = DecisionModel(
 
 # A logical unit and its helpers, from the tests of PowerOperationsModels.
 include(joinpath(pkgdir(POM), "test", "test_utils", "logical_unit_systems.jl"))
+# The system with a ShiftablePowerLoad.
+include(joinpath(pkgdir(POM), "test", "test_utils", "add_components_to_system.jl"))
 
 # `first_value` in the first window and `later_value` in the later windows.
 function _two_window_series(sys, name, first_value::T, later_value::T) where {T}
@@ -288,6 +290,43 @@ function _set_plain_cost_curve!(unit, key)
         cost, make_market_bid_ts_curve(key, nothing, IS.NaturalUnit()))
     set_operation_cost!(unit, cost)
     return
+end
+
+# A plain time series curve from zero or the minimum, with a series for the cost at its start.
+function _set_committed_ts_curve!(sys, unit, slopes)
+    limits = _power_range(unit)
+    span = limits.max - limits.min
+    ts = make_deterministic_ts(
+        sys, "plain_cost_curve",
+        PiecewiseStepData([limits.min, limits.min + 0.3 * span, limits.max], slopes),
+        (0.0, 0.001 * span, 0.01 * span), (0.0, 0.1, 1.0);
+        override_min_x = limits.min, override_max_x = limits.max)
+    key = add_time_series!(sys, unit, ts)
+    at_min = add_time_series!(
+        sys, unit, make_deterministic_ts(sys, "plain_at_min", 100.0, 1.5, 40.0))
+    _set_variable_cost!(unit, make_market_bid_ts_curve(key, at_min, IS.NaturalUnit()))
+    return
+end
+_power_range(unit) = PSY.get_active_power_limits(unit, u"NU")
+# A shift can put the served load above the demand.
+_power_range(load::PSY.ControllableLoad) =
+    (min = 0.0, max = 2.0 * PSY.get_max_active_power(load, u"NU"))
+
+# The time series parameters are fixed variables, as in a simulation.
+function _recurrent_model(device_models...)
+    return function (sys; initial_time)
+        template = POM.PowerOperationsProblemTemplate(
+            NetworkModel(CopperPlateNetwork; use_slacks = true))
+        set_device_model!(template, PowerLoad, StaticPowerLoad)
+        for (D, F) in device_models
+            set_device_model!(template, D, F)
+        end
+        model = DecisionModel(template, sys; name = "M", store_variable_names = true,
+            optimizer = HiGHS_optimizer, initial_time = initial_time,
+            initialize_model = false)
+        PSI.get_optimization_container(model).built_for_recurrent_solves = true
+        return model
+    end
 end
 
 function _plain_dispatch_model(sys; initial_time)
@@ -543,6 +582,66 @@ end
         end
         @test !PSI.has_container_key(
             container, PiecewiseLinearBlockIncrementalOfferConstraint, ThermalStandard)
+    end
+
+    @testset "Plain time-series CostCurve with an OnVariable" begin
+        for (system, T, F, name, slopes) in (
+            ("c_sys5_uc", ThermalStandard, ThermalBasicUnitCommitment, "Park City",
+                [20.0, 30.0]),
+            ("c_sys5_uc", ThermalStandard, ThermalCompactUnitCommitment, "Park City",
+                [20.0, 30.0]),
+            ("c_sys5_il", InterruptiblePowerLoad, PowerLoadInterruption, "IloadBus4",
+                [150.0, 5.0]),
+        )
+            sys = deepcopy(PSB.build_system(PSITestSystems, system))
+            _set_committed_ts_curve!(sys, get_component(T, sys, name), slopes)
+            make_model =
+                _recurrent_model((ThermalStandard, ThermalBasicUnitCommitment), (T, F))
+            mismatches, between = repeated_update_vs_fresh_build(make_model, sys, T)
+            @test isempty(mismatches)
+            @test any(contains("OnVariable"), between)
+        end
+    end
+
+    @testset "Time-series cost of the served load of PowerLoadShift" begin
+        sys, load = _build_shiftable_load_system()
+        _set_committed_ts_curve!(sys, load, [150.0, 120.0])
+        make_model = _recurrent_model(
+            (ThermalStandard, ThermalBasicDispatch),
+            (ShiftablePowerLoad, PowerLoadShift))
+        mismatches, between =
+            repeated_update_vs_fresh_build(make_model, sys, ShiftablePowerLoad)
+        @test isempty(mismatches)
+        @test any(startswith("objective"), between)
+    end
+
+    @testset "Curtailment cost $(typeof(curve).name.name) follows the forecast" for curve in
+                                                                                    (
+        PSY.QuadraticCurve(0.1, -40.0, 0.0),
+        PSY.PiecewisePointCurve([(0.0, 0.0), (50.0, -1000.0), (1000.0, 40000.0)]),
+    )
+        sys = deepcopy(PSB.build_system(PSITestSystems, "c_sys5_re"))
+        for unit in get_components(RenewableDispatch, sys)
+            set_operation_cost!(
+                unit,
+                PSY.RenewableGenerationCost(;
+                    variable_operation_cost = zero(CostCurve),
+                    curtailment_cost = CostCurve(curve, IS.NaturalUnit())),
+            )
+        end
+        make_model = _recurrent_model(
+            (ThermalStandard, ThermalBasicDispatch),
+            (RenewableDispatch, RenewableFullDispatch))
+        initial_times = collect(PSY.get_forecast_initial_times(sys))[1:2]
+        updated = _built(make_model, sys, first(initial_times))
+        IOM.set_execution_count!(updated, 1)
+        PSI.update_parameters!(updated, PSI.SimulationState())
+        objectives = map((updated, _built(make_model, sys, last(initial_times)))) do model
+            jump_model = PSI.get_jump_model(model)
+            JuMP.optimize!(jump_model)
+            return JuMP.objective_value(jump_model)
+        end
+        @test objectives[1] ≈ objectives[2] rtol = 1e-6
     end
 
     @testset "Repeated updates to the windows A, B, A, B" begin
