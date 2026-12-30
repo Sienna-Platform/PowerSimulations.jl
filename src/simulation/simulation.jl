@@ -292,8 +292,8 @@ function _initial_conditions_reconciliation!(
             if !allequal(isapprox.(all_values, ref_value; atol = ABSOLUTE_TOLERANCE))
                 has_mismatches = true
                 mismatch_msg = "For IC key $ic_key, mismatch on component $component_name:"
-                for (model_i, result) in sort(pairs(ic_vals_per_model); by = first)
-                    mismatch_msg *= "\n\t$(model_names[model_i]): $(result[component_name])"
+                for model_i in sort!(collect(keys(ic_vals_per_model)))
+                    mismatch_msg *= "\n\t$(model_names[model_i]): $(ic_vals_per_model[model_i][component_name])"
                 end
                 @info mismatch_msg
             end
