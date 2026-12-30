@@ -345,10 +345,13 @@ function check_duration_on_initial_conditions_values(
     )
     for ic in duration_on_data
         name = PSY.get_name(ic.component)
-        on_var = PSI.get_initial_condition_value(initial_conditions_data, OnVariable(), T)[
-            name,
-            1,
-        ]
+        # Solvers return binaries within an integrality tolerance, e.g. 0.9999999999999989
+        on_var = round(
+            PSI.get_initial_condition_value(initial_conditions_data, OnVariable(), T)[
+                name,
+                1,
+            ],
+        )
         duration_on = PSI.jump_value(PSI.get_value(ic))
         if on_var == 1.0 && PSY.get_status(ic.component)
             @test duration_on == PSY.get_time_at_status(ic.component)
