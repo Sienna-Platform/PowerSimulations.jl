@@ -106,10 +106,10 @@ import InfrastructureOptimizationModels:
     get_end_of_step_timestamp, get_value_timestamp, set_value!, get_dataset_size,
     get_column_names, OutputsByTime, OutputsByKeyAndTime, make_dataframes
 import InfrastructureOptimizationModels:
-    get_parameter_attributes, get_parameter_array, get_parameter_multiplier_array,
+    get_parameter_attributes, get_parameter_array,
     get_attribute_key, get_attribute_key_string, get_variable_types_string,
     get_time_series_name, _get_series_key, _set_param_value_at!,
-    ValidDataParamEltypes, TimeSeriesAttributes, VariableValueAttributes,
+    TimeSeriesAttributes, VariableValueAttributes,
     CostFunctionAttributes, EventParametersAttributes, NoAttributes,
     get_time_series_reader!, _window_steps
 import InfrastructureOptimizationModels:
@@ -124,13 +124,11 @@ import InfrastructureOptimizationModels:
     encode_key_as_string, get_aux_variables_values, get_container_keys, get_duals_values,
     get_enum_value, get_ic_type, get_parameters_values, get_piecewise_curve_per_system_unit,
     get_store_container_type, get_variables_values, get_variable_types,
-    InitialConditionKey, is_time_variant, JuMPConstraintArray, JuMPFloatArray,
-    JuMPVariableTensor, KiB,
-    lookup_additional_axes, MiB, MILLISECONDS_IN_HOUR, ObjectiveFunctionParameter,
-    read_json, start_up_cost, TimeSeriesParameter, to_dataframe, UNSET_HORIZON,
+    InitialConditionKey, is_time_variant, KiB,
+    lookup_additional_axes, MiB, ObjectiveFunctionParameter,
+    read_json, TimeSeriesParameter, to_dataframe, UNSET_HORIZON,
     UNSET_INI_TIME, UNSET_INTERVAL, UNSET_RESOLUTION, unwrap_for_param
-import InfrastructureOptimizationModels:
-    add_to_objective_variant_expression!, assign_maybe_broadcast!, fix_maybe_broadcast!
+import InfrastructureOptimizationModels: assign_maybe_broadcast!
 import InfrastructureOptimizationModels:
     _deserialize_key, _process_timestamps, _should_export,
     _validate_keys, encode_keys_as_strings, get_current_time, get_forecast_horizon,
@@ -139,10 +137,9 @@ import InfrastructureOptimizationModels:
     should_export_dual, should_export_expression, should_export_parameter,
     should_export_variable, check_file_integrity
 import PowerOperationsModels:
-    get_parameter_field, DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
+    DeviceAboveMinPower, get_feedforward_meta, get_input_offer_curves,
     get_output_offer_curves, MultiStartVariable, requires_reconciliation,
-    BUILD_PROBLEMS_TIMER
-import InfrastructureOptimizationModels: get_pwl_anchor_points, get_pwl_offset_multipliers
+    BUILD_PROBLEMS_TIMER, ReserveOffer
 
 import TimerOutputs
 import ProgressMeter

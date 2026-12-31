@@ -453,9 +453,58 @@ end
                 Vector(active_power_thermal_no_outage[ix, 2:end]),
             )
             active_power_outaged_load = active_power_load[ix, "Bus2"]
-            @test isapprox(change_in_thermal_generation, active_power_outaged_load)
+            # The load series parameter holds the demand: the outage removes it.
+            @test active_power_outaged_load > 0.0
+            @test isapprox(change_in_thermal_generation, -active_power_outaged_load)
         end
     end
+end
+
+# Generation minus the dispatch of the interruptible loads: the demand of the other loads.
+function _net_generation(res)
+    em = get_emulation_problem_results(res)
+    total(name) = sum(
+        Matrix(
+            read_realized_variable(em, name; table_format = TableFormat.WIDE)[:, 2:end],
+        );
+        dims = 2,
+    )
+    return vec(
+        total("ActivePowerVariable__ThermalStandard") .+
+        total("ActivePowerVariable__RenewableDispatch") .-
+        total("ActivePowerVariable__InterruptiblePowerLoad"),
+    )
+end
+
+@testset "Outage of a static load without a series; $label" for (label, without_series) in (
+    ("other loads have series", ["Bus2"]),
+    ("no load has a series", ["Bus2", "Bus3", "Bus4"]),
+)
+    sys = build_system(PSITestSystems, "c_sys5_events"; force_build = true)
+    for name in without_series
+        load = get_component(PowerLoad, sys, name)
+        remove_time_series!(sys, SingleTimeSeries, load, "max_active_power")
+    end
+    set_active_power!(get_component(PowerLoad, sys, "Bus2"), 0.5 * u"SU")
+    dates_ts = collect(
+        DateTime("2024-01-01T00:00:00"):Hour(1):DateTime("2024-01-02T23:00:00"),
+    )
+    run(outage_data) = run_fixed_forced_outage_sim_with_timeseries(;
+        sys = sys,
+        networks = repeat([CopperPlateNetwork], 3),
+        optimizers = repeat([HiGHS_optimizer_small_gap], 3),
+        outage_status_timeseries = TimeArray(dates_ts, outage_data),
+        device_type = PowerLoad,
+        device_names = ["Bus2"],
+        renewable_formulation = RenewableFullDispatch,
+    )
+    outage_data = zeros(Int, 48)
+    no_outage = _net_generation(run(outage_data))
+    outage_data[[3, 10, 11, 22, 23]] .= 1
+    with_outage = _net_generation(run(outage_data))
+    # 0.5 per unit on a 100 MVA base.
+    expected = -50.0 .* outage_data[1:24]
+    @test isapprox(with_outage[1:24] .- no_outage[1:24], expected; atol = 1e-6)
 end
 
 @testset "FixedOutput outage" begin
